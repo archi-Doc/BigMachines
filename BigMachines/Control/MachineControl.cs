@@ -32,13 +32,6 @@ public abstract class MachineControl : IStructuralObject
     bool IStructuralObject.ProcessJournalRecord(ref TinyhandReader reader)
         => this is ITinyhandCustomJournal custom && custom.ReadCustomRecord(ref reader);
 
-    /// <summary>
-    /// Reattaches persisted children after the structural parent or contents change.
-    /// </summary>
-    protected virtual void RestoreStructure()
-    {
-    }
-
     public MachineControl()
     {
     }
@@ -94,6 +87,13 @@ public abstract class MachineControl : IStructuralObject
     internal abstract void Process(MachineRunner runner);
 
     internal virtual void OnMachineResumed()
+    {
+    }
+
+    /// <summary>
+    /// Reattaches persisted children after the structural parent or contents change.
+    /// </summary>
+    protected virtual void RestoreStructure()
     {
     }
 }

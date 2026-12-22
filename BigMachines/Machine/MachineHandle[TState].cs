@@ -22,8 +22,7 @@ public partial class Machine
         /// Gets the current state of the machine.
         /// </summary>
         /// <param name="state">The state of the machine.</param>
-        /// <returns>
-        /// <see langword="true"/>: the state is successfully retrieved; otherwise <see langword="false"/> (the machine is terminated).</returns>
+        /// <returns><see langword="true"/>: the state is successfully retrieved; otherwise <see langword="false"/> (the machine is terminated).</returns>
         public bool TryGetState(out TState state)
         {
             if (this.Machine.IsTerminated)

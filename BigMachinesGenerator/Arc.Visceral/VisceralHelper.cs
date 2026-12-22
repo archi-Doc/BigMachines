@@ -435,8 +435,9 @@ internal static class VisceralHelper
         var length = path.Length;
         ReadOnlySpan<char> source = path.AsSpan();
         char[]? pooledName = null;
-        Span<char> destination = length <= 10 ?
-            stackalloc char[length] : (pooledName = ArrayPool<char>.Shared.Rent(length));
+        Span<char> destination = length <= 10
+            ? stackalloc char[length]
+            : (pooledName = ArrayPool<char>.Shared.Rent(length));
         int destinationLength = 0;
 
         foreach (var x in source)

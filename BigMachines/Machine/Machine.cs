@@ -110,7 +110,11 @@ public abstract partial class Machine
     [IgnoreMember]
     protected int MachineState
     {
-        get => this.__machineState__;
+        get
+        {
+            return this.__machineState__;
+        }
+
         set
         {
             if (this.__machineState__ == value)
@@ -141,7 +145,11 @@ public abstract partial class Machine
     [IgnoreMember]
     protected TimeSpan TimeUntilRun
     {
-        get => new(Volatile.Read(ref this.__timeUntilRun__));
+        get
+        {
+            return new(Volatile.Read(ref this.__timeUntilRun__));
+        }
+
         set
         {
             if (this.__timeUntilRun__ == value.Ticks)
@@ -172,7 +180,11 @@ public abstract partial class Machine
     [IgnoreMember]
     protected DateTime LastRunTime
     {
-        get => this.__lastRunTime__;
+        get
+        {
+            return this.__lastRunTime__;
+        }
+
         set
         {
             if (this.__lastRunTime__ == value)
@@ -203,7 +215,11 @@ public abstract partial class Machine
     [IgnoreMember]
     protected DateTime NextRunTime
     {
-        get => this.__nextRunTime__;
+        get
+        {
+            return this.__nextRunTime__;
+        }
+
         set
         {
             if (this.__nextRunTime__ == value)
@@ -235,7 +251,11 @@ public abstract partial class Machine
     [IgnoreMember]
     protected TimeSpan Lifespan
     {
-        get => new(Volatile.Read(ref this.__lifespan__));
+        get
+        {
+            return new(Volatile.Read(ref this.__lifespan__));
+        }
+
         set
         {
             if (this.__lifespan__ == value.Ticks)
@@ -266,7 +286,11 @@ public abstract partial class Machine
     [IgnoreMember]
     protected DateTime TerminationTime
     {
-        get => this.__terminationTime__;
+        get
+        {
+            return this.__terminationTime__;
+        }
+
         set
         {
             if (this.__terminationTime__ == value)
