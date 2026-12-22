@@ -408,6 +408,10 @@ public class WithNullable<T>
 public abstract class VisceralObjectBase<T> : IComparable<T>
     where T : VisceralObjectBase<T>, new()
 { // Converts ISymbol/Type to VisceralObject.
+    protected ISymbol? symbol; // Either symbol (Source Generator) or type (Reflection) is valid.
+    protected Type? type;
+    protected MemberInfo? memberInfo;
+
     public VisceralObjectBase()
     {
     }
@@ -2987,10 +2991,6 @@ public abstract class VisceralObjectBase<T> : IComparable<T>
 
         return null;
     }
-
-    protected ISymbol? symbol; // Either symbol (Source Generator) or type (Reflection) is valid.
-    protected Type? type;
-    protected MemberInfo? memberInfo;
 
     public void GetRawInformation(out ISymbol? symbol, out Type? type, out MemberInfo? memberInfo)
     {

@@ -40,7 +40,7 @@ internal static class VisceralTrieHelper
                         {
                             var a = span[0];
                             var b = SafeBitConverter.ToUInt16(span.Slice(1));
-                            key = a | (ulong)b << 8;
+                            key = a | ((ulong)b << 8);
                             span = span.Slice(3);
                             break;
                         }
@@ -56,7 +56,7 @@ internal static class VisceralTrieHelper
                         {
                             var a = span[0];
                             var b = SafeBitConverter.ToUInt32(span.Slice(1));
-                            key = a | (ulong)b << 8;
+                            key = a | ((ulong)b << 8);
                             span = span.Slice(5);
                             break;
                         }
@@ -75,7 +75,7 @@ internal static class VisceralTrieHelper
                             var a = span[0];
                             var b = SafeBitConverter.ToUInt16(span.Slice(1));
                             var c = SafeBitConverter.ToUInt32(span.Slice(3));
-                            key = a | (ulong)b << 8 | (ulong)c << 24;
+                            key = a | ((ulong)b << 8) | ((ulong)c << 24);
                             span = span.Slice(7);
                             break;
                         }
