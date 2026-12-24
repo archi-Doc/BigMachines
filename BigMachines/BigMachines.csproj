@@ -29,7 +29,7 @@
   <ItemGroup>
     <PackageReference Include="Arc.Collections" Version="2.6.0" />
     <PackageReference Include="Arc.Threading" Version="0.59.0" />
-    <PackageReference Include="Tinyhand" Version="0.150.0" />
+    <PackageReference Include="Tinyhand" Version="0.151.0" />
     <PackageReference Include="ValueLink" Version="0.124.0" />
     <PackageReference Include="StyleCop.Analyzers" Version="1.4.47-beta">
       <PrivateAssets>all</PrivateAssets>

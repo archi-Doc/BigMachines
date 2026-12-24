@@ -13,34 +13,68 @@ using ValueLink;
 namespace BigMachines.Control;
 
 /// <summary>
-/// Provides non-generic operations for a sequential machine control.
+/// Provides the operations of a sequential control that do not depend on its type parameters.
 /// </summary>
 public interface ISequentialMachineControl
 {
     /// <summary>
-    /// Starts dedicated workers and wakes them for existing queued machines.
+    /// Starts the dedicated workers. <see cref="BigMachineBase.Start"/> calls this method; applications do not need to.
     /// </summary>
     void Start();
 
     /// <summary>
-    /// Gets the first queued machine, including a paused or running machine.
+    /// Gets the handle of the first machine in the queue without removing the machine.
     /// </summary>
-    /// <returns>The first handle, or <see langword="null"/> when empty.</returns>
+    /// <returns>The handle, or <see langword="null"/> if the queue is empty.</returns>
     Machine.MachineHandle? PeekFirst();
 }
 
 /// <summary>
-/// Manages identified machines in a FIFO queue with optional dedicated workers.
+/// Manages one machine per identifier in a queue, which is processed in creation order. A machine leaves the queue when it terminates. Select this control with <see cref="MachineControlKind.Sequential"/>.
 /// </summary>
-/// <typeparam name="TIdentifier">The machine identifier type.</typeparam>
+/// <typeparam name="TIdentifier">The type of the machine identifier.</typeparam>
 /// <typeparam name="TMachine">The machine type.</typeparam>
-/// <typeparam name="THandle">The generated machine handle type.</typeparam>
+/// <typeparam name="THandle">The generated <c>Handle</c> class of the machine.</typeparam>
+/// <remarks>
+/// <para>
+/// <b>Without workers</b> (<see cref="MachineObjectAttribute.WorkerCount"/> is 0): the timer of the root runs only the first machine, on its schedule. The machine needs a schedule, such as <see cref="Machine.DefaultInterval"/>.
+/// A first machine that is paused or has no schedule blocks the queue.
+/// </para>
+/// <para>
+/// <b>With dedicated workers</b>: each worker takes the first machine that is neither running nor paused, and runs it immediately. Schedules are ignored, and a machine runs again and again until it terminates.
+/// With several workers, that many machines run in parallel.
+/// </para>
+/// <para>
+/// <see cref="Machine.MachineHandle.RunAsync"/> runs any machine immediately, regardless of its position. Lifespans expire for all machines in the queue.
+/// </para>
+/// </remarks>
+/// <example>
+/// <code>
+/// [MachineObject(Control = MachineControlKind.Sequential, WorkerCount = 1)]
+/// public partial class JobMachine : Machine&lt;int&gt;
+/// {
+///     [StateMethod(0)]
+///     protected async Task&lt;StateResult&gt; Execute(StateParameter parameter)
+///     {
+///         await Task.Delay(100, this.CancellationToken); // The work of this job.
+///         return StateResult.Terminate; // Remove the job from the queue.
+///     }
+/// }
+///
+/// machines.JobMachine.TryCreate(1);
+/// machines.JobMachine.TryCreate(2); // Starts after job 1 has ended.
+/// </code>
+/// </example>
 [TinyhandObject]
 public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THandle> : MultiMachineControl<TIdentifier, THandle>, ISequentialMachineControl, ITinyhandSerializable<SequentialMachineControl<TIdentifier, TMachine, THandle>>, ITinyhandCustomJournal, ITinyhandSingleLayoutSerializable
     where TIdentifier : notnull
     where TMachine : Machine<TIdentifier>
     where THandle : Machine.MachineHandle
 {
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SequentialMachineControl{TIdentifier, TMachine, THandle}"/> class. The generated root creates its controls.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The machine type is not registered.</exception>
     public SequentialMachineControl()
         : base()
     {
@@ -49,6 +83,10 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
         this.items = new();
     }
 
+    /// <summary>
+    /// For generated code. Connects this control to its root.
+    /// </summary>
+    /// <param name="bigMachine">The root that owns this control.</param>
     public void Attach(BigMachineBase bigMachine)
     {
         this.BigMachine = bigMachine;
@@ -62,11 +100,12 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     }
 
     /// <summary>
-    /// Registers the formatter for the closed generic item type.
+    /// For generated code. Registers the formatter that serializes the machines of this control.
     /// </summary>
     public static void RegisterTinyhandFormatter()
         => Tinyhand.Resolvers.GeneratedResolver.RegisterObject<Item>();
 
+    /// <inheritdoc/>
     protected override void RestoreStructure()
     {
         using (this.items.LockObject.EnterScope())
@@ -131,6 +170,7 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
 #pragma warning restore SA1401 // Fields should be private
     }
 
+    /// <inheritdoc/>
     public override MachineInformation MachineInformation { get; }
 
     private SequentialCore[] cores;
@@ -138,6 +178,7 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
 
     #region Abstract
 
+    /// <inheritdoc/>
     public override int Count
     {
         get
@@ -175,9 +216,9 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     }
 
     /// <summary>
-    /// Determines whether a machine has pending timer activity or remains queued for a dedicated worker.
+    /// Determines whether at least one machine in this control is active. With dedicated workers, every machine in the queue is active, even if it is paused.
     /// </summary>
-    /// <returns>Whether execution remains pending, including paused machines waiting to resume.</returns>
+    /// <returns><see langword="true"/> if there is an active machine; otherwise, <see langword="false"/>.</returns>
     public override bool ContainsActiveMachine()
     {
         using (this.items.LockObject.EnterScope())
@@ -194,6 +235,10 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
         return false;
     }
 
+    /// <summary>
+    /// Returns the identifiers of all machines in this control, in the order of the queue.
+    /// </summary>
+    /// <returns>A snapshot of the identifiers. It is empty if there are no machines.</returns>
     public override TIdentifier[] GetIdentifiers()
     {
         using (this.items.LockObject.EnterScope())
@@ -209,6 +254,10 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
         }
     }
 
+    /// <summary>
+    /// Returns the handles of all machines in this control, in the order of the queue.
+    /// </summary>
+    /// <returns>A snapshot of the handles. It is empty if there are no machines.</returns>
     public override THandle[] GetHandles()
     {
         using (this.items.LockObject.EnterScope())
@@ -293,10 +342,10 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     #region Main
 
     /// <summary>
-    /// Gets the handle associated with an identifier.
+    /// Gets the handle of the machine with the specified identifier. Does not create a machine.
     /// </summary>
-    /// <param name="identifier">The machine identifier.</param>
-    /// <returns>The handle, or <see langword="null"/> when absent.</returns>
+    /// <param name="identifier">The identifier of the machine.</param>
+    /// <returns>The handle, or <see langword="null"/> if there is no machine.</returns>
     public THandle? Find(TIdentifier identifier)
     {
         using (this.items.LockObject.EnterScope())
@@ -313,11 +362,11 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     }
 
     /// <summary>
-    /// Creates and queues a machine if the identifier is unused.
+    /// Creates a machine and adds it to the end of the queue if the identifier is not in use.
     /// </summary>
-    /// <param name="identifier">The machine identifier.</param>
-    /// <param name="createParameter">The value passed to the creation callback.</param>
-    /// <returns>The new handle, or <see langword="null"/> if the identifier exists.</returns>
+    /// <param name="identifier">The identifier of the machine.</param>
+    /// <param name="createParameter">The value passed to <see cref="Machine.OnCreate(object?)"/>.</param>
+    /// <returns>The handle of the new machine, or <see langword="null"/> if a machine with the identifier already exists.</returns>
     public THandle? TryCreate(TIdentifier identifier, object? createParameter = null)
     {
         THandle handle;
@@ -336,11 +385,11 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     }
 
     /// <summary>
-    /// Gets the existing handle or creates and queues a machine atomically.
+    /// Gets the handle of the machine with the specified identifier. If the machine does not exist, creates it and adds it to the end of the queue.
     /// </summary>
-    /// <param name="identifier">The machine identifier.</param>
-    /// <param name="createParameter">The value passed to the creation callback when creating a machine.</param>
-    /// <returns>The existing or new handle.</returns>
+    /// <param name="identifier">The identifier of the machine.</param>
+    /// <param name="createParameter">The value passed to <see cref="Machine.OnCreate(object?)"/>. It is ignored if the machine already exists.</param>
+    /// <returns>The handle of the existing or new machine.</returns>
     public THandle GetOrCreate(TIdentifier identifier, object? createParameter = null)
     {
         THandle handle;

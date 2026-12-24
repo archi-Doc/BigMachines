@@ -10,14 +10,24 @@ namespace BigMachines;
 public partial class BigMachineBase
 {
     /// <summary>
-    /// Runs periodic processing for a <see cref="BigMachineBase"/> instance.
+    /// Represents the timer of a root. It checks all machines at a fixed interval and starts the runs that are due. Get it from <see cref="IBigMachine.Core"/>.
     /// </summary>
     public class BigMachineCore : TaskCore<BigMachineCore>
     {
         /// <summary>
-        /// Gets or sets the polling interval in milliseconds. The default is 500.
+        /// Gets or sets the polling interval of the timer in milliseconds. The default is 500.
         /// </summary>
-        /// <exception cref="ArgumentOutOfRangeException">The value is negative and is not <see cref="Timeout.Infinite"/>.</exception>
+        /// <remarks>
+        /// <para>
+        /// This is the resolution of all schedules: a due run starts up to one interval late, and a machine cannot run periodically at a shorter interval.
+        /// Set a smaller value, for example 10, for tests and short schedules. A new value applies from the next wait.
+        /// </para>
+        /// <para>
+        /// Do not use 0, because the timer then loops without waiting.
+        /// <see cref="Timeout.Infinite"/> permanently disables schedules, lifespans, and the exception handler of the root. Dedicated workers and commands still work.
+        /// </para>
+        /// </remarks>
+        /// <exception cref="ArgumentOutOfRangeException">The value is less than <see cref="Timeout.Infinite"/> (-1).</exception>
         public int TimeIntervalInMilliseconds
         {
             get;
@@ -29,7 +39,7 @@ public partial class BigMachineBase
         } = 500; // 500 ms
 
         /// <summary>
-        /// Initializes a new instance of the <see cref="BigMachineCore"/> class with a delayed start.
+        /// Initializes a new instance of the <see cref="BigMachineCore"/> class. Each root creates its own timer; applications do not create one.
         /// </summary>
         /// <param name="group">The execution group that owns the timer.</param>
         /// <param name="bigMachine">The root to process.</param>

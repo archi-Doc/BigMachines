@@ -8,7 +8,7 @@ using Tinyhand;
 namespace BigMachines;
 
 /// <summary>
-/// Stores generated machine metadata and creates registered machine instances.
+/// Stores the metadata of the machine types and creates machine instances. Generated code uses this class; applications normally use the controls of a root instead.
 /// </summary>
 public static class MachineRegistry
 {
@@ -20,20 +20,24 @@ public static class MachineRegistry
     private static readonly ConcurrentDictionary<Type, MachineInformation> TypeToInformation = new();
 
     /// <summary>
-    /// Registers metadata for a machine type. The first registration is retained.
+    /// Registers a machine type. If the type is already registered, the first registration is kept.
     /// </summary>
-    /// <param name="information">The generated machine metadata.</param>
+    /// <param name="information">The metadata of the machine type.</param>
+    /// <remarks>
+    /// Generated code registers the machine types of a project when its assembly is loaded, and closed generic types when a root that contains them is created.
+    /// Register other closed generic types with their generated static method, for example <c>CacheMachine&lt;string&gt;.RegisterMachine()</c>.
+    /// </remarks>
     public static void Register(MachineInformation information)
     {
         TypeToInformation.TryAdd(information.MachineType, information);
     }
 
     /// <summary>
-    /// Gets the registered metadata for a machine type.
+    /// Gets the metadata of a machine type.
     /// </summary>
-    /// <typeparam name="TMachine">The registered machine type.</typeparam>
-    /// <returns>The machine metadata.</returns>
-    /// <exception cref="InvalidOperationException">The type has not been registered.</exception>
+    /// <typeparam name="TMachine">The machine type.</typeparam>
+    /// <returns>The metadata.</returns>
+    /// <exception cref="InvalidOperationException">The type is not registered.</exception>
     public static MachineInformation GetInformation<TMachine>()
     {
         if (TypeToInformation.TryGetValue(typeof(TMachine), out var information))
@@ -47,21 +51,22 @@ public static class MachineRegistry
     }
 
     /// <summary>
-    /// Attempts to get metadata for a machine type without creating an instance.
+    /// Gets the metadata of a machine type if the type is registered.
     /// </summary>
-    /// <typeparam name="TMachine">The machine type to look up.</typeparam>
-    /// <param name="information">The metadata, or <see langword="null"/> if not registered.</param>
-    /// <returns>Whether the type is registered.</returns>
+    /// <typeparam name="TMachine">The machine type.</typeparam>
+    /// <param name="information">The metadata, or <see langword="null"/> if the type is not registered.</param>
+    /// <returns><see langword="true"/> if the type is registered; otherwise, <see langword="false"/>.</returns>
     public static bool TryGetInformation<TMachine>([MaybeNullWhen(false)] out MachineInformation information)
     {
         return TypeToInformation.TryGetValue(typeof(TMachine), out information);
     }
 
     /// <summary>
-    /// Creates a detached machine using its registered constructor or the Tinyhand service provider.
+    /// Creates a machine that does not belong to a control. For the runtime; applications create machines with the methods of a control.
     /// </summary>
-    /// <typeparam name="TMachine">The registered machine type.</typeparam>
-    /// <returns>The new machine. A control must attach it before runtime use.</returns>
+    /// <typeparam name="TMachine">The machine type.</typeparam>
+    /// <returns>The new machine. It cannot run until a control attaches it.</returns>
+    /// <exception cref="InvalidOperationException">The type is not registered, or the service provider returned no instance.</exception>
     public static TMachine CreateMachine<TMachine>()
         where TMachine : Machine
     {
@@ -70,12 +75,12 @@ public static class MachineRegistry
     }
 
     /// <summary>
-    /// Creates a detached machine using the supplied metadata.
+    /// Creates a machine that does not belong to a control from the specified metadata. For the runtime; applications create machines with the methods of a control.
     /// </summary>
-    /// <typeparam name="TMachine">The machine type to create.</typeparam>
-    /// <param name="information">The metadata for <typeparamref name="TMachine"/>.</param>
-    /// <returns>The new machine. A control must attach it before runtime use.</returns>
-    /// <exception cref="InvalidOperationException">The service provider cannot resolve the machine.</exception>
+    /// <typeparam name="TMachine">The machine type.</typeparam>
+    /// <param name="information">The metadata of <typeparamref name="TMachine"/>.</param>
+    /// <returns>The new machine. It cannot run until a control attaches it.</returns>
+    /// <exception cref="InvalidOperationException">The service provider returned no instance.</exception>
     public static TMachine CreateMachine<TMachine>(MachineInformation information)
         where TMachine : Machine
     {

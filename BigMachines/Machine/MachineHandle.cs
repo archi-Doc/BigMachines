@@ -5,34 +5,67 @@ using System.Threading;
 using System.Threading.Tasks;
 
 #pragma warning disable SA1401
+#pragma warning disable SA1514 // Element documentation header should be preceded by blank line
 
 namespace BigMachines;
 
 public partial class Machine
 {
     /// <summary>
-    /// Provides a user-facing handle for controlling a machine.
+    /// Controls a machine from outside: its commands, state, schedule, and life. The source generator derives a typed <c>Handle</c> class for each machine.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Get a handle from a control of the root. A handle can be stored and used from any thread. It always refers to the same machine instance, also after that instance has terminated:
+    /// then <see cref="IsTerminated"/> is <see langword="true"/>, commands return <see cref="CommandStatus.Terminated"/>, and the other methods have no effect.
+    /// </para>
+    /// <para>
+    /// <b>Waiting members.</b> <see cref="Terminate"/>, <see cref="Pause"/>, <see cref="Resume"/>, <c>ChangeState</c>, and the <c>Set...</c> methods block the calling thread until the running state method or locked command of the machine ends.
+    /// <see cref="RunAsync"/> and locked commands wait asynchronously.
+    /// Do not use any of them on a machine from its own state methods, locked commands, or <see cref="OnTerminate"/>, because that causes a deadlock. Use the protected members of <see cref="Machine"/> there.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// var counter = machines.CounterMachine.GetOrCreate(1);
+    /// counter.SetTimeUntilRun(TimeSpan.FromSeconds(5));        // Run on the timer after five seconds.
+    /// await counter.RunAsync();                                // Run now, and wait until the state method ends.
+    /// var result = await counter.Command.GetCount();           // Call a command.
+    /// counter.ChangeState(CounterMachine.State.Finishing);     // The next run calls Finishing.
+    /// counter.Terminate();
+    /// </code>
+    /// </example>
     public abstract class MachineHandle
     {// MANMACHINE INTERFACE by Shirow.
+        /// <summary>
+        /// Initializes a new instance of the <see cref="MachineHandle"/> class. Generated code calls it; get handles from a control.
+        /// </summary>
+        /// <param name="machine">The machine to control.</param>
         public MachineHandle(Machine machine)
         {
             this.Machine = machine;
         }
 
+        /// <summary>
+        /// The machine of this handle, for generated code.
+        /// </summary>
         protected internal readonly Machine Machine;
 
         /// <summary>
-        /// Gets the operational state of the machine.
+        /// Gets whether the machine is running, paused, or terminated.
         /// </summary>
-        /// <returns>The operational state of the machine.</returns>
+        /// <returns>A combination of flags, or 0 if the machine is idle.</returns>
         public OperationalFlags GetOperationalState()
             => this.Machine.__operationalState__;
 
         /// <summary>
-        /// Terminates and removes this instance. Termination callbacks run once; failures are queued on the root.
+        /// Terminates the machine and removes it from its control.
         /// </summary>
-        /// <returns>Whether this call removed the instance from its control.</returns>
+        /// <returns><see langword="true"/> if this call terminated the machine; <see langword="false"/> if it was already terminated.</returns>
+        /// <remarks>
+        /// Waits for the running state method or locked command, then calls <see cref="OnTerminate"/>, and <see cref="IDisposable.Dispose"/> if the machine implements it. Their exceptions are passed to the exception handler.
+        /// Inside the machine, return <see cref="StateResult.Terminate"/> from the state method, or set <see cref="Lifespan"/> to zero in a command.
+        /// </remarks>
         public bool Terminate()
         {
             using (this.Machine.Semaphore.EnterScope())
@@ -49,9 +82,13 @@ public partial class Machine
         }
 
         /// <summary>
-        /// Waits for the current operation and pauses state dispatch. Commands remain available.
+        /// Prevents state methods from running until <see cref="Resume"/> is called. Commands still work.
         /// </summary>
-        /// <returns>Whether the machine has not terminated.</returns>
+        /// <returns><see langword="true"/> if the machine is paused; <see langword="false"/> if it is terminated.</returns>
+        /// <remarks>
+        /// Waits for the running state method or locked command. While the machine is paused, <see cref="TimeUntilRun"/> does not count down, but <see cref="Lifespan"/> does.
+        /// The first machine of a sequential control without workers blocks the queue while it is paused. The paused status is not persisted.
+        /// </remarks>
         public bool Pause()
         {
             using (this.Machine.Semaphore.EnterScope())
@@ -68,9 +105,10 @@ public partial class Machine
         }
 
         /// <summary>
-        /// Resumes state dispatch and wakes dedicated sequential workers.
+        /// Allows state methods to run again after <see cref="Pause"/>.
         /// </summary>
-        /// <returns>Whether the machine has not terminated.</returns>
+        /// <returns><see langword="true"/> if the machine is not paused anymore; <see langword="false"/> if it is terminated.</returns>
+        /// <remarks>Resuming continues the schedule. In a sequential control with dedicated workers, the next free worker runs the machine.</remarks>
         public bool Resume()
         {
             using (this.Machine.Semaphore.EnterScope())
@@ -88,31 +126,33 @@ public partial class Machine
         }
 
         /// <summary>
-        /// Gets a value indicating whether a state handler is executing.
+        /// Gets a value indicating whether a state method is running. Commands are not considered.
         /// </summary>
         public bool IsRunning => this.Machine.IsRunning;
 
         /// <summary>
-        /// Gets a value indicating whether the machine is running or has a pending or periodic execution.
+        /// Gets a value indicating whether the machine is running or has a schedule: a default interval, a time until the next run, or a next run time. A paused machine can be active.
         /// </summary>
         public bool IsActive => this.Machine.IsActive;
 
         /// <summary>
-        /// Gets a value indicating whether the machine is terminated.
+        /// Gets a value indicating whether the machine is terminated. A terminated machine never runs again.
         /// </summary>
         public bool IsTerminated => this.Machine.IsTerminated;
 
         /// <summary>
-        /// Gets the remaining timer delay. <see cref="TimeSpan.MaxValue"/> disables this timer.
+        /// Gets the remaining time until the timer runs the machine, see <see cref="TimeUntilRun"/>.
         /// </summary>
-        /// <returns>The remaining delay.</returns>
+        /// <returns>The remaining time, or <see cref="TimeSpan.MaxValue"/> if it is not set.</returns>
         public TimeSpan GetTimeUntilRun()
             => this.Machine.TimeUntilRun;
 
         /// <summary>
-        /// Sets the timer delay while holding the machine semaphore.
+        /// Sets the remaining time until the timer runs the machine, see <see cref="TimeUntilRun"/>.
         /// </summary>
-        /// <param name="timeUntilRun">The delay, or <see cref="TimeSpan.MaxValue"/> to disable the timer.</param>
+        /// <param name="timeUntilRun">
+        /// The time from now. <see cref="TimeSpan.Zero"/> runs the machine at the next timer pass. <see cref="TimeSpan.MaxValue"/> cancels the scheduled run, and thereby also stops periodic runs.
+        /// </param>
         public void SetTimeUntilRun(TimeSpan timeUntilRun)
         {
             using (this.Machine.Semaphore.EnterScope())
@@ -122,23 +162,23 @@ public partial class Machine
         }
 
         /// <summary>
-        /// Gets the last run time of the machine.
+        /// Gets the UTC time at which the last completed run started.
         /// </summary>
-        /// <returns>The last run time of the machine.</returns>
+        /// <returns>The UTC time, or the default value if the machine has not run.</returns>
         public DateTime GetLastRunTime()
             => this.Machine.LastRunTime;
 
         /// <summary>
-        /// Gets the next scheduled UTC execution time. The default value disables this timer.
+        /// Gets the UTC time at which the timer runs the machine, see <see cref="NextRunTime"/>.
         /// </summary>
-        /// <returns>The next scheduled execution time.</returns>
+        /// <returns>The UTC time, or the default value if it is not set.</returns>
         public DateTime GetNextRunTime()
             => this.Machine.NextRunTime;
 
         /// <summary>
-        /// Sets the next UTC execution time while holding the machine semaphore.
+        /// Sets the UTC time at which the timer runs the machine once, in addition to <see cref="SetTimeUntilRun"/> and periodic runs.
         /// </summary>
-        /// <param name="nextRunTime">The next UTC execution time, or the default value to disable this timer.</param>
+        /// <param name="nextRunTime">The UTC time, not a local time, or the default value to cancel it.</param>
         public void SetNextRunTime(DateTime nextRunTime)
         {
             using (this.Machine.Semaphore.EnterScope())
@@ -148,23 +188,24 @@ public partial class Machine
         }
 
         /// <summary>
-        /// Schedules the next execution relative to the current UTC time.
+        /// Sets the next run time to the current time plus the specified time, see <see cref="SetNextRunTime"/>.
         /// </summary>
-        /// <param name="timeFromNow">The time interval from now (DateTime.UtcNow).</param>
+        /// <param name="timeFromNow">The time from now.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The resulting time is outside the range of <see cref="DateTime"/>.</exception>
         public void SetNextRunTimeFromNow(TimeSpan timeFromNow)
             => this.SetNextRunTime(DateTime.UtcNow + timeFromNow);
 
         /// <summary>
-        /// Gets the remaining lifespan. <see cref="TimeSpan.MaxValue"/> disables lifespan expiration.
+        /// Gets the remaining time until the machine terminates automatically, see <see cref="Lifespan"/>.
         /// </summary>
-        /// <returns>The remaining lifespan of the machine.</returns>
+        /// <returns>The remaining time, or <see cref="TimeSpan.MaxValue"/> if there is no limit.</returns>
         public TimeSpan GetLifespan()
             => this.Machine.Lifespan;
 
         /// <summary>
-        /// Sets the remaining lifespan. Expired machines terminate when the timer loop can acquire their semaphore.
+        /// Sets the remaining time until the machine terminates automatically, see <see cref="Lifespan"/>.
         /// </summary>
-        /// <param name="lifespan">The remaining lifespan, or <see cref="TimeSpan.MaxValue"/> to disable lifespan expiration.</param>
+        /// <param name="lifespan">The time from now, or <see cref="TimeSpan.MaxValue"/> to remove the limit.</param>
         public void SetLifespan(TimeSpan lifespan)
         {
             using (this.Machine.Semaphore.EnterScope())
@@ -174,16 +215,16 @@ public partial class Machine
         }
 
         /// <summary>
-        /// Gets the automatic termination time in UTC. <see cref="DateTime.MaxValue"/> disables this deadline.
+        /// Gets the UTC time at which the machine terminates automatically, see <see cref="TerminationTime"/>.
         /// </summary>
-        /// <returns>The time for the machine to shut down automatically.</returns>
+        /// <returns>The UTC time, or <see cref="DateTime.MaxValue"/> if there is no limit.</returns>
         public DateTime GetTerminationTime()
             => this.Machine.TerminationTime;
 
         /// <summary>
-        /// Sets the automatic termination time in UTC. Expired machines terminate when the timer loop can acquire their semaphore.
+        /// Sets the UTC time at which the machine terminates automatically, see <see cref="TerminationTime"/>.
         /// </summary>
-        /// <param name="terminationTime">The UTC deadline, or <see cref="DateTime.MaxValue"/> to disable this deadline.</param>
+        /// <param name="terminationTime">The UTC time, not a local time, or <see cref="DateTime.MaxValue"/> to remove the limit.</param>
         public void SetTerminationTime(DateTime terminationTime)
         {
             using (this.Machine.Semaphore.EnterScope())
@@ -193,24 +234,33 @@ public partial class Machine
         }
 
         /// <summary>
-        /// Schedules automatic termination relative to the current UTC time.
+        /// Sets the termination time to the current time plus the specified time, see <see cref="SetTerminationTime"/>.
         /// </summary>
-        /// <param name="timeFromNow">The time interval from now (DateTime.UtcNow).</param>
+        /// <param name="timeFromNow">The time from now.</param>
+        /// <exception cref="ArgumentOutOfRangeException">The resulting time is outside the range of <see cref="DateTime"/>.</exception>
         public void SetTerminationTimeFromNow(TimeSpan timeFromNow)
             => this.SetTerminationTime(DateTime.UtcNow + timeFromNow);
 
         /// <summary>
-        /// Gets the default interval between timer runs.
+        /// Gets the interval of periodic runs, which only the constructor of the machine can set, see <see cref="DefaultInterval"/>.
         /// </summary>
-        /// <returns>The default interval between timer runs.</returns>
+        /// <returns>The interval. Zero or a negative value means that the machine does not run periodically.</returns>
         public TimeSpan GetDefaultInterval()
             => this.Machine.DefaultInterval;
 
         /// <summary>
-        /// Runs a state handler while holding the machine semaphore; paused or terminated machines are skipped.
+        /// Calls the current state method now, regardless of the schedule, and waits until it ends.
         /// </summary>
-        /// <returns>A task that completes after dispatch and any resulting termination.</returns>
-        /// <remarks>Do not call this method from a handler that already holds the same machine semaphore.</remarks>
+        /// <returns>A task that completes after the run, including the termination of the machine if the run causes it.</returns>
+        /// <remarks>
+        /// <para>
+        /// Waits for the running state method or locked command first. Does nothing if the machine is paused or terminated.
+        /// The schedule does not change, and the state method receives <see cref="RunType.Manual"/>.
+        /// </para>
+        /// <para>
+        /// The returned task does not throw if the state method throws. The exception terminates the machine and is passed to the exception handler, so check <see cref="IsTerminated"/> if needed.
+        /// </para>
+        /// </remarks>
         public async Task RunAsync()
         {
             await this.Machine.Semaphore.EnterAsync().ConfigureAwait(false);

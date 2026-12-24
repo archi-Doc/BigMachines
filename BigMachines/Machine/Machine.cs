@@ -17,8 +17,29 @@ using Tinyhand.IO;
 namespace BigMachines;
 
 /// <summary>
-/// Provides the runtime base for generated state machines.
+/// Provides the base class of machines without an identifier. A control manages at most one instance of such a machine; derive from <see cref="Machine{TIdentifier}"/> to manage several.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Mark a derived <c>partial</c> class with <see cref="MachineObjectAttribute"/>, and add methods marked with <see cref="StateMethodAttribute"/> and <see cref="CommandMethodAttribute"/>.
+/// </para>
+/// <para>
+/// <b>Schedule.</b> The timer of the root runs the current state method when <see cref="TimeUntilRun"/> reaches zero or <see cref="NextRunTime"/> has passed. <see cref="DefaultInterval"/> makes the runs periodic.
+/// Without any of them, the machine runs only when <see cref="MachineHandle.RunAsync"/> is called or a dedicated worker of a sequential control takes it. A machine without state methods terminates when it runs.
+/// </para>
+/// <para>
+/// <b>Life.</b> The constructor, <see cref="OnCreate"/>, and <see cref="OnStart"/> run when the machine is created; the constructor and <see cref="OnStart"/> when it is deserialized.
+/// The machine terminates when a state method returns <see cref="StateResult.Terminate"/> or throws, when <see cref="Lifespan"/> or <see cref="TerminationTime"/> expires, or when <see cref="MachineHandle.Terminate"/> is called.
+/// Then <see cref="OnTerminate"/> runs, the control removes the machine, and <see cref="IDisposable.Dispose"/> is called if the class implements it.
+/// </para>
+/// <para>
+/// <b>Concurrency.</b> State methods and locked commands of one machine never overlap, but different machines run in parallel.
+/// Code outside the machine uses the <see cref="MachineHandle"/>. State methods and locked commands must use the protected members of this class instead, because the handle would wait for the lock that they already hold.
+/// </para>
+/// <para>
+/// Members with names such as <c>__machineState__</c> are for generated code.
+/// </para>
+/// </remarks>
 // TinyhandObject must be applied to each serializable concrete machine. Applying it here
 // makes Tinyhand's NativeAOT registration treat every derived machine as serializable.
 public abstract partial class Machine
@@ -46,10 +67,10 @@ public abstract partial class Machine
     }
 
     /// <summary>
-    /// Returns a completed task, reusing cached tasks for the standard state results.
+    /// For generated code. Converts the result of a synchronous state method to a completed task.
     /// </summary>
-    /// <param name="result">The result of a synchronous state method.</param>
-    /// <returns>A completed task containing the result.</returns>
+    /// <param name="result">The result of the state method.</param>
+    /// <returns>A completed task that contains the result.</returns>
     protected static Task<StateResult> __FromStateResult__(StateResult result)
         => result switch
         {
@@ -58,6 +79,13 @@ public abstract partial class Machine
             _ => Task.FromResult(result),
         };
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="Machine"/> class. Create machines with the methods of a control, not with <c>new</c>.
+    /// </summary>
+    /// <remarks>
+    /// Set <see cref="DefaultInterval"/> and other initial values in the constructor of the derived class.
+    /// <see cref="BigMachine"/>, <see cref="MachineControl"/>, <see cref="CancellationToken"/>, and the identifier are not available there. Use them from <see cref="OnCreate"/> or <see cref="OnStart"/> on.
+    /// </remarks>
     public Machine()
     {
         this.__machineSerial__ = Interlocked.Increment(ref serialNumber);
@@ -98,11 +126,14 @@ public abstract partial class Machine
     // public TIdentifier Identifier { get; protected set; }
 
     /// <summary>
-    /// Gets or sets the current state of this machine.
+    /// For generated code. The number of the current state.
     /// </summary>
     [Key(1)]
     protected int __machineState__;
 
+    /// <summary>
+    /// Gets or sets the number of the current state. Use the generated <c>GetState</c> and <c>ChangeState</c> methods instead, because this property skips the <c>CanExit</c> and <c>CanEnter</c> methods.
+    /// </summary>
     [IgnoreMember]
     protected int MachineState
     {
@@ -124,11 +155,27 @@ public abstract partial class Machine
     }
 
     /// <summary>
-    /// The remaining time until the machine runs.
+    /// For generated code. The remaining time until the next run, in ticks.
     /// </summary>
     [Key(2)]
     protected long __timeUntilRun__ = long.MaxValue; // TimeSpan.Ticks (for interlocked)
 
+    /// <summary>
+    /// Gets or sets the remaining time until the timer runs this machine. The default is <see cref="TimeSpan.MaxValue"/>, which means that no run is scheduled.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Before each scheduled run, it is reset to <see cref="DefaultInterval"/>, or to <see cref="TimeSpan.MaxValue"/> if there is no interval. Set it in the state method to choose the delay of the next run only.
+    /// </para>
+    /// <para>
+    /// If <see cref="DefaultInterval"/> is set in the constructor and this property is not, the first run is due at the first timer pass.
+    /// To delay the first run, set this property in the constructor, <see cref="OnCreate"/>, or <see cref="OnStart"/>.
+    /// </para>
+    /// <para>
+    /// The time does not count down while the machine runs or is paused, or while the root is stopped. Zero or a negative value makes the machine run at the next timer pass.
+    /// <see cref="MachineHandle.RunAsync"/> does not change it.
+    /// </para>
+    /// </remarks>
     [IgnoreMember]
     protected TimeSpan TimeUntilRun
     {
@@ -150,11 +197,15 @@ public abstract partial class Machine
     }
 
     /// <summary>
-    /// The UTC time when this machine last ran.
+    /// For generated code. The UTC time at which the last completed run started.
     /// </summary>
     [Key(3)]
     protected DateTime __lastRunTime__;
 
+    /// <summary>
+    /// Gets or sets the UTC time at which the last completed run started. The default value means that the machine has not run.
+    /// </summary>
+    /// <remarks>The runtime sets it when a run ends, so a state method reads the time of the previous run.</remarks>
     [IgnoreMember]
     protected DateTime LastRunTime
     {
@@ -176,11 +227,18 @@ public abstract partial class Machine
     }
 
     /// <summary>
-    /// The next scheduled UTC time for this machine to run.
+    /// For generated code. The UTC time of the next scheduled run.
     /// </summary>
     [Key(4)]
     protected DateTime __nextRunTime__;
 
+    /// <summary>
+    /// Gets or sets the UTC time at which the timer runs this machine once. The default value means that no time is set.
+    /// </summary>
+    /// <remarks>
+    /// It works independently of <see cref="TimeUntilRun"/>: the machine runs when either is due. It is reset to the default value when that run starts.
+    /// Always use UTC, for example <c>DateTime.UtcNow + TimeSpan.FromMinutes(5)</c>. A time that passes while the machine is paused or the root is stopped is due as soon as the machine can run again.
+    /// </remarks>
     [IgnoreMember]
     protected DateTime NextRunTime
     {
@@ -202,12 +260,18 @@ public abstract partial class Machine
     }
 
     /// <summary>
-    /// The remaining lifespan of the machine.<br/>
-    /// When it reaches 0, the machine will terminate.
+    /// For generated code. The remaining lifespan, in ticks.
     /// </summary>
     [Key(5)]
     protected long __lifespan__ = long.MaxValue; // TimeSpan.Ticks (for interlocked)
 
+    /// <summary>
+    /// Gets or sets the remaining time until this machine terminates automatically. The default is <see cref="TimeSpan.MaxValue"/>, which means no limit.
+    /// </summary>
+    /// <remarks>
+    /// It counts down while the timer of the root works, even if the machine is running or paused. A busy machine terminates after its current state method or command.
+    /// To terminate the machine from a command, set <see cref="TimeSpan.Zero"/>.
+    /// </remarks>
     [IgnoreMember]
     protected TimeSpan Lifespan
     {
@@ -229,11 +293,15 @@ public abstract partial class Machine
     }
 
     /// <summary>
-    /// Stores the UTC time at which the machine terminates automatically.
+    /// For generated code. The UTC time of the automatic termination.
     /// </summary>
     [Key(6)]
     protected DateTime __terminationTime__ = DateTime.MaxValue;
 
+    /// <summary>
+    /// Gets or sets the UTC time at which this machine terminates automatically. The default is <see cref="DateTime.MaxValue"/>, which means no limit.
+    /// </summary>
+    /// <remarks>Unlike <see cref="Lifespan"/>, it also expires while the application is not running. A restored machine whose time has passed terminates at the first timer pass.</remarks>
     [IgnoreMember]
     protected DateTime TerminationTime
     {
@@ -285,20 +353,43 @@ public abstract partial class Machine
     #region FieldAndProperty
 
     /// <summary>
-    /// Gets an instance of <see cref="BigMachineBase"/>.
+    /// Gets the root that owns this machine. Cast it to the root class to use other machines.
     /// </summary>
+    /// <remarks>
+    /// Not available in the constructor. Do not create or look up other machines in <see cref="OnCreate"/> or <see cref="OnStart"/>, see <see cref="OnStart"/>.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// [StateMethod]
+    /// protected async Task&lt;StateResult&gt; Notify(StateParameter parameter)
+    /// {
+    ///     var machines = (AppMachines)this.BigMachine;
+    ///     await machines.LogMachine.GetOrCreate().Command.Write("Finished");
+    ///     return StateResult.Terminate;
+    /// }
+    /// </code>
+    /// </example>
     public BigMachineBase BigMachine => ((MachineControl)this.__machineControl__).BigMachine;
 
     /// <summary>
-    /// Gets <see cref="System.Threading.CancellationToken"/> of the <see cref="BigMachineBase"/>.
+    /// Gets the token that is canceled when the root is stopped. Pass it to the asynchronous operations of state methods and commands.
     /// </summary>
+    /// <remarks>
+    /// An <see cref="OperationCanceledException"/> that leaves a state method terminates the machine like any other exception, and a terminated machine is not persisted.
+    /// To keep the machine, catch the exception and return <see cref="StateResult.Continue"/>.
+    /// </remarks>
     public CancellationToken CancellationToken => this.BigMachine.CancellationToken;
 
     /// <summary>
-    /// Gets an instance of <see cref="Control.MachineControl"/>.
+    /// Gets the control that manages this machine. The generated class overrides this property with the type of its own control.
     /// </summary>
+    /// <remarks>It is <see langword="null"/> in the constructor, and if <see cref="BigMachineBase.ManualControl"/> created the machine.</remarks>
     public virtual MachineControl? MachineControl => this.__machineControl__ as MachineControl;
 
+    /// <summary>
+    /// Gets the handle of this machine, which is an instance of the generated <c>Handle</c> class. Every call returns the same instance.
+    /// </summary>
+    /// <remarks>Pass the handle to other objects instead of the machine itself. State methods and locked commands of this machine must not call its waiting members, see <see cref="MachineHandle"/>.</remarks>
     public virtual MachineHandle HandleInstance => default!;
 
     internal OperationalFlags OperationalState => this.__operationalState__;
@@ -320,31 +411,58 @@ public abstract partial class Machine
     internal bool IsTerminated
         => (this.__operationalState__ & OperationalFlags.Terminated) != 0;
 
+    /// <summary>
+    /// The lock of this machine. State methods, commands with <see cref="CommandMethodAttribute.WithLock"/>, and <see cref="OnTerminate"/> run while it is held.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The lock is not reentrant. Acquiring it in code that already holds it causes a deadlock.
+    /// An unlocked command can acquire it for a short access: <c>using (this.Semaphore.EnterScope()) { ... }</c>.
+    /// </para>
+    /// <para>
+    /// <c>[TinyhandObject(LockMemberName = nameof(Semaphore))]</c> makes serialization wait for the running method.
+    /// Do not combine it with properties whose setters Tinyhand generates (<c>partial</c> properties and <c>AddProperty</c>): these setters acquire the lock too, so assigning them in a state method or a locked command causes a deadlock.
+    /// Do not use the control of this machine in these methods either, because serialization locks the control first, and then the machine.
+    /// </para>
+    /// </remarks>
     protected readonly SemaphoreLock Semaphore = new();
 
     /// <summary>
-    /// Gets the default interval between timer runs. Zero or a negative value disables periodic execution; this value is not serialized.
+    /// Gets the interval of periodic runs. The default is zero, which means that the machine does not run periodically. Set it in the constructor.
     /// </summary>
+    /// <remarks>
+    /// The interval is the pause between the end of a run and the start of the next one, and is rounded up to the polling interval of the timer (500 ms by default, see <see cref="BigMachineBase.BigMachineCore.TimeIntervalInMilliseconds"/>).
+    /// It is not serialized; the constructor sets it again when the machine is restored.
+    /// </remarks>
     [IgnoreMember]
     protected TimeSpan DefaultInterval { get; init; }
 
+    /// <summary>
+    /// For generated code. The operational state.
+    /// </summary>
     [IgnoreMember]
     protected volatile OperationalFlags __operationalState__;
 
+    /// <summary>
+    /// For generated code. The control that manages this machine.
+    /// </summary>
     [IgnoreMember]
     protected object __machineControl__ = default!;
 
+    /// <summary>
+    /// For generated code. The handle of this machine.
+    /// </summary>
     [IgnoreMember]
     protected object? __handleInstance__;
 
     /// <summary>
-    /// Indicates whether the current state dispatch should run again.
+    /// For generated code. Indicates whether to call the method of the new state right after the current state method.
     /// </summary>
     [IgnoreMember]
     protected bool __requestRerun__;
 
     /// <summary>
-    /// Stores the process-local serial number of this machine.
+    /// For generated code. The number of this instance, unique in the process.
     /// </summary>
     [IgnoreMember]
     protected uint __machineSerial__;
@@ -604,51 +722,63 @@ public abstract partial class Machine
     }
 
     /// <summary>
-    /// Represents the generated dispatch method called when the machine executes.
+    /// For generated code. Calls the method of the current state.
     /// </summary>
-    /// <param name="parameter">The state invocation context.</param>
-    /// <returns>The state-method result.</returns>
+    /// <param name="parameter">The information passed to the state method.</param>
+    /// <returns>The result of the state method.</returns>
     protected virtual Task<StateResult> __InternalRun__(StateParameter parameter)
     {// Called: Machine.RunMachine()
         return TerminateTask;
     }
 
     /// <summary>
-    /// Represents the generated dispatch method called when the state changes.
+    /// For generated code. Changes the state after calling the <c>CanExit</c> and <c>CanEnter</c> methods.
     /// </summary>
-    /// <param name="state">The next state.</param>
-    /// <param name="rerun">Whether to dispatch the changed state again after the current handler returns <see cref="StateResult.Continue"/>.</param>
-    /// <returns>The result of the transition.</returns>
+    /// <param name="state">The number of the new state.</param>
+    /// <param name="rerun">Whether to call the method of the new state right after the current state method returns <see cref="StateResult.Continue"/>.</param>
+    /// <returns>The result of the state change.</returns>
     protected virtual ChangeStateResult __InternalChangeState__(int state, bool rerun)
         => ChangeStateResult.Terminated;
 
     /// <summary>
-    /// Called once when the machine is newly created, including creation without a parameter.<br/>
-    /// Note that it is not called after deserialization.<br/>
-    /// <see cref="OnCreate(object?)"/> -> <see cref="OnStart()"/> -> <see cref="OnTerminate"/>.
+    /// Called once when a control creates the machine, before <see cref="OnStart"/>. It is not called when the machine is deserialized.
     /// </summary>
-    /// <param name="createParameter">The parameters used when creating a machine.</param>
+    /// <param name="createParameter">The value passed to the control, for example by <c>GetOrCreate(identifier, createParameter)</c>, or <see langword="null"/>.</param>
+    /// <remarks>
+    /// Initialize the machine from <paramref name="createParameter"/> here. The identifier, <see cref="BigMachine"/>, and <see cref="MachineControl"/> are available.
+    /// If this method throws, the machine is not created, and the exception propagates to the caller of the control.
+    /// The restrictions of <see cref="OnStart"/> apply.
+    /// </remarks>
     protected virtual void OnCreate(object? createParameter)
     {
     }
 
     /// <summary>
-    /// Called after creation or deserialization, before any state method runs.
-    /// Newly created machines receive <see cref="OnCreate(object?)"/> first; restored machines do not.
+    /// Called once when the machine is created or deserialized, before any state method or command. Initialize members that are not serialized here.
     /// </summary>
+    /// <remarks>
+    /// Return quickly, and initialize only this machine: the control is locked during the call.
+    /// Using the control of this machine causes a deadlock or endless recursion, and a machine created in another control can be lost while a root is being deserialized. Do such work in the first state method instead.
+    /// </remarks>
     protected virtual void OnStart()
     {
     }
 
     /// <summary>
-    /// Called when the machine is terminating.<br/>
-    /// This method runs once while the machine semaphore is held. Exceptions are queued on the root.<br/>
-    /// <see cref="OnCreate(object?)"/> -> <see cref="OnStart()"/> -> <see cref="OnTerminate"/>.
+    /// Called once when the machine terminates, whatever the reason. The control removes the machine after this method.
     /// </summary>
+    /// <remarks>
+    /// The lock of the machine is held, so do not call the waiting members of its own handle. An exception is passed to the exception handler and does not prevent the termination.
+    /// Stopping the root or the process does not terminate machines, so this method is not called then.
+    /// </remarks>
     protected virtual void OnTerminate()
     {
     }
 
+    /// <summary>
+    /// Returns the name of the machine class.
+    /// </summary>
+    /// <returns>A text such as <c>Machine: CounterMachine</c>.</returns>
     public override string ToString()
         => $"Machine: {this.GetType().Name}";
 }

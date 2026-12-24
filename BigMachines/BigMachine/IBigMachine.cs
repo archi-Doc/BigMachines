@@ -5,64 +5,85 @@ using System;
 namespace BigMachines;
 
 /// <summary>
-/// Defines runtime operations shared by generated big-machine roots.
+/// Provides exception handling, timer settings, and monitoring of a big-machine root.
 /// </summary>
+/// <remarks>
+/// Every root implements this interface explicitly, so cast the root to use it. The settings are not serialized; set them again on a restored root.
+/// </remarks>
+/// <example>
+/// <code>
+/// var control = (IBigMachine)machines;
+/// control.Core.TimeIntervalInMilliseconds = 100;
+/// control.SetExceptionHandler(x =&gt; Console.WriteLine($"{x.Machine.GetType().Name}: {x.Exception.Message}"));
+/// </code>
+/// </example>
 public interface IBigMachine
 {
     /// <summary>
-    /// Gets the timer that processes this root's controls.
+    /// Gets the timer of the root. Set <see cref="BigMachineBase.BigMachineCore.TimeIntervalInMilliseconds"/> to change its polling interval.
     /// </summary>
     public BigMachineBase.BigMachineCore Core { get; }
 
-    /// <summary>
-    /// Starts periodic processing and invokes the root's startup hook.
-    /// </summary>
+    /// <inheritdoc cref="BigMachineBase.Start"/>
     public void Start();
 
     /// <summary>
-    /// Records a command in the current asynchronous call context and detects circular calls.
+    /// Records a command in the current asynchronous call context and detects circular calls. Reserved: generated commands do not call it.
     /// </summary>
-    /// <param name="machineSerial">The machine's serial number.</param>
-    /// <param name="commandId">The combined machine and command identifier.</param>
-    /// <returns>Zero if the machine is already in the context; otherwise, one.</returns>
+    /// <param name="machineSerial">The serial number of the machine.</param>
+    /// <param name="commandId">The combined number of the machine and the command.</param>
+    /// <returns>0 if the machine is already in the context; otherwise, 1.</returns>
     /// <exception cref="CircularCommandException">The command is already in the context.</exception>
-    /// <remarks>Generated commands do not currently call this method.</remarks>
     public int CheckCircularCommand(uint machineSerial, ulong commandId);
 
     /// <summary>
-    /// Gets the UTC time of the last timer pass, or the default value before the first pass.
+    /// Gets the UTC time of the last timer pass, or the default value if the timer has not run yet.
     /// </summary>
     public DateTime LastRunTime { get; }
 
     /// <summary>
-    /// Determines whether any non-excluded machine is active or exceptions remain queued.
+    /// Determines whether the root has an active machine or an exception that has not been handled.
     /// </summary>
-    /// <param name="excludedMachineType">The registered machine type to exclude, or <see langword="null"/> to include all types.</param>
-    /// <returns>Whether execution or exception processing remains pending.</returns>
+    /// <param name="excludedMachineType">The machine type to ignore, or <see langword="null"/> to check all machines.</param>
+    /// <returns><see langword="true"/> if work remains; otherwise, <see langword="false"/>.</returns>
+    /// <remarks>
+    /// A machine is active while it runs or has a schedule, see <see cref="Machine.MachineHandle.IsActive"/>, so a periodic machine is always active.
+    /// In a sequential control with dedicated workers, every machine is active. Running commands are not considered.
+    /// </remarks>
     public bool HasPendingWork(Type? excludedMachineType = null);
 
     /// <summary>
-    /// Gets the number of exceptions queued.
+    /// Gets the number of exceptions that wait for the exception handler.
     /// </summary>
-    /// <returns>The number of exceptions queued.</returns>
+    /// <returns>The number of queued exceptions.</returns>
     public int GetExceptionCount();
 
     /// <summary>
-    /// Adds an exception to the root's queue.
+    /// Queues an exception for the exception handler.
     /// </summary>
-    /// <param name="exception">The exception to be queued.</param>
+    /// <param name="exception">The exception and its machine.</param>
+    /// <remarks>
+    /// The runtime calls this method if a state method, a command, <see cref="Machine.OnTerminate"/>, or <see cref="IDisposable.Dispose"/> of a machine throws.
+    /// </remarks>
     public void ReportException(MachineExceptionInfo exception);
 
     /// <summary>
-    /// Sets an exception handler.
+    /// Sets the handler for the exceptions thrown by machines. The default handler writes them to the console.
     /// </summary>
-    /// <param name="handler">The exception handler.</param>
+    /// <param name="handler">The new handler. It replaces the previous one.</param>
     /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <see langword="null"/>.</exception>
+    /// <remarks>
+    /// The timer calls the handler for one exception after another, so the handler must return quickly and is not called before the root is started or after it is stopped.
+    /// An exception thrown by the handler itself is written to the console.
+    /// </remarks>
     public void SetExceptionHandler(MachineExceptionHandler handler);
 
     /// <summary>
-    /// Drains queued exceptions using the current handler on the calling thread.
+    /// Passes all queued exceptions to the exception handler on the calling thread.
     /// </summary>
-    /// <remarks>Exceptions thrown by the handler propagate to the caller.</remarks>
+    /// <remarks>
+    /// The timer does this automatically. Call this method only while the timer does not run, for example after the root was stopped.
+    /// Unlike on the timer, an exception thrown by the handler propagates to the caller.
+    /// </remarks>
     public void ProcessExceptions();
 }

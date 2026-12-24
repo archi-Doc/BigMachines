@@ -702,6 +702,7 @@ ModuleInitializerClass_Added:
             return;
         }
 
+        ssb.AppendLine("/// <summary>Specifies the states of this machine. Each state method has one member; 0 is the initial state.</summary>");
         using (var scope = ssb.ScopeBrace($"public {this.NewIfDerived}enum {BigMachinesBody.StateIdentifier} : uint"))
         {
             foreach (var x in this.StateMethodList)
@@ -807,6 +808,7 @@ ModuleInitializerClass_Added:
             handleName = $"public {this.NewIfDerived}class Handle : MachineHandle<{this.IdentifierObject.FullName}, {this.StateName}>";
         }
 
+        ssb.AppendLine("/// <summary>Controls this machine from outside. Get a handle from the control of the machine.</summary>");
         using (var scopeHandle = ssb.ScopeBrace(handleName))
         {
             // ssb.AppendLine($"public Interface({this.LocalName} machine) : base(machine) {{ throw new Exception(); }}");
@@ -827,8 +829,10 @@ ModuleInitializerClass_Added:
             return;
         }
 
+        ssb.AppendLine("/// <summary>Gets the commands of this machine.</summary>");
         ssb.AppendLine($"public CommandList Command => new(({this.LocalName})this.Machine);");
 
+        ssb.AppendLine("/// <summary>Provides the commands of this machine. Each method calls the command method with the same name and returns its result, or <c>Terminated</c> or <c>Failure</c>.</summary>");
         using (var scopeCommandList = ssb.ScopeBrace("public readonly struct CommandList"))
         {
             ssb.AppendLine($"public CommandList({this.LocalName} machine) {{ this.machine = machine; }}");
@@ -959,7 +963,13 @@ ModuleInitializerClass_Added:
         }
 
         ssb.AppendLine();
+        ssb.AppendLine("/// <summary>Changes the state from inside this machine. The next run calls the method of the new state.</summary>");
+        ssb.AppendLine("/// <param name=\"state\">The new state.</param>");
+        ssb.AppendLine("/// <param name=\"rerun\">Whether to call the method of the new state right after the current state method returns <c>Continue</c>. It has no effect in a command.</param>");
+        ssb.AppendLine("/// <returns><c>Success</c>, or the reason why the state is unchanged.</returns>");
         ssb.AppendLine($"protected ChangeStateResult ChangeState({this.StateName} state, bool rerun = false) => this.{BigMachinesBody.InternalChangeState}(Unsafe.As<{this.StateName}, int>(ref state), rerun);");
+        ssb.AppendLine("/// <summary>Gets the current state from inside this machine.</summary>");
+        ssb.AppendLine("/// <returns>The current state.</returns>");
         ssb.AppendLine($"protected {this.NewIfDerived}{this.StateName} GetState() => Unsafe.As<int, {this.StateName}>(ref this.__machineState__);");
         ssb.AppendLine();
     }
@@ -969,6 +979,11 @@ ModuleInitializerClass_Added:
         if (this.MachineObject == null || this.ObjectAttribute == null)
         {
             return;
+        }
+
+        if (method)
+        {
+            ssb.AppendLine("/// <summary>Registers this closed generic machine type. Call this method before using the type with <c>ManualControl</c>; a root registers its own machine types.</summary>");
         }
 
         ScopingStringBuilder.IScope? scope = method ? ssb.ScopeBrace($"public static {this.NewIfDerived}void RegisterMachine()") : null;

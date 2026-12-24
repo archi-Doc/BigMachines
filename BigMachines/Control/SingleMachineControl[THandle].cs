@@ -12,10 +12,19 @@ using Tinyhand.IO;
 namespace BigMachines.Control;
 
 /// <summary>
-/// Manages at most one instance of a machine type.
+/// Manages at most one machine. The root has a property of this type for each machine that derives from <see cref="Machine"/>.
 /// </summary>
 /// <typeparam name="TMachine">The machine type.</typeparam>
-/// <typeparam name="THandle">The generated machine handle type.</typeparam>
+/// <typeparam name="THandle">The generated <c>Handle</c> class of the machine.</typeparam>
+/// <example>
+/// <code>
+/// var handle = machines.LogMachine.GetOrCreate();
+/// if (machines.LogMachine.TryGet(out var existing))
+/// {
+///     existing.Terminate();
+/// }
+/// </code>
+/// </example>
 [TinyhandObject]
 public partial class SingleMachineControl<TMachine, THandle> : MachineControl, ITinyhandSerializable<SingleMachineControl<TMachine, THandle>>, ITinyhandCustomJournal, ITinyhandSingleLayoutSerializable
     where TMachine : Machine
@@ -26,23 +35,34 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
     private readonly Lock lockObject = new();
     private TMachine? machine;
 
+    /// <inheritdoc/>
     public override int Count
         => Volatile.Read(ref this.machine) is null ? 0 : 1;
 
     #endregion
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SingleMachineControl{TMachine, THandle}"/> class. The generated root creates its controls.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The machine type is not registered.</exception>
     public SingleMachineControl()
     {
         this.MachineInformation = MachineRegistry.GetInformation<TMachine>();
     }
 
+    /// <summary>
+    /// For generated code. Connects this control to its root.
+    /// </summary>
+    /// <param name="bigMachine">The root that owns this control.</param>
     public void Attach(BigMachineBase bigMachine)
     {
         this.BigMachine = bigMachine;
     }
 
+    /// <inheritdoc/>
     public override MachineInformation MachineInformation { get; }
 
+    /// <inheritdoc/>
     protected override void RestoreStructure()
     {
         if (Volatile.Read(ref this.machine) is IStructuralObject child)
@@ -62,14 +82,10 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
     }
 
     /// <summary>
-    /// Attempts to retrieve the machine handle if a machine exists.
+    /// Gets the handle of the machine if it exists. Does not create a machine.
     /// </summary>
-    /// <param name="handle">
-    /// When this method returns, contains the machine handle of type <typeparamref name="THandle"/> if a machine exists; otherwise, <see langword="null"/>.
-    /// </param>
-    /// <returns>
-    /// <see langword="true"/> if a machine exists and the handle was successfully retrieved; otherwise, <see langword="false"/>.
-    /// </returns>
+    /// <param name="handle">The handle, or <see langword="null"/> if there is no machine.</param>
+    /// <returns><see langword="true"/> if the machine exists; otherwise, <see langword="false"/>.</returns>
     public bool TryGet([MaybeNullWhen(false)] out THandle handle)
     {
         handle = Volatile.Read(ref this.machine)?.HandleInstance as THandle;
@@ -77,35 +93,38 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
     }
 
     /// <summary>
-    /// Gets an existing machine handle or creates a new machine with the specified creation parameters.
+    /// Gets the handle of the machine, and creates the machine if it does not exist.
     /// </summary>
-    /// <param name="createParameter">The parameters to pass to <see cref="Machine.OnCreate(object?)"/> when creating a new machine.</param>
-    /// <returns>The machine handle of type <typeparamref name="THandle"/>.</returns>
+    /// <param name="createParameter">The value passed to <see cref="Machine.OnCreate(object?)"/>. It is ignored if the machine already exists.</param>
+    /// <returns>The handle of the existing or new machine.</returns>
+    /// <remarks>
+    /// Creating a machine calls its <see cref="Machine.OnCreate(object?)"/> and <see cref="Machine.OnStart"/>. If they throw, the exception propagates to the caller and no machine is created.
+    /// Creating does not run the machine: it runs on its schedule or with <see cref="Machine.MachineHandle.RunAsync"/>.
+    /// </remarks>
     public THandle GetOrCreate(object? createParameter = null)
         => (THandle)this.GetOrCreateMachine(createParameter).HandleInstance;
 
-    /// <summary>
-    /// Gets an existing machine handle or creates a new machine without creation parameters.
-    /// </summary>
-    /// <returns>The machine handle of type <typeparamref name="THandle"/>.</returns>
+    /// <inheritdoc cref="GetOrCreate(object?)"/>
     public THandle GetOrCreate()
         => this.GetOrCreate(null);
 
     /// <summary>
-    /// Terminates any existing machine and creates a new machine with the specified creation parameters.
+    /// Terminates the existing machine, if any, and creates a new one.
     /// </summary>
-    /// <param name="createParameter">The parameters to pass to <see cref="Machine.OnCreate(object?)"/> when creating the new machine.</param>
-    /// <returns>The machine handle of type <typeparamref name="THandle"/> for the newly created machine.</returns>
+    /// <param name="createParameter">The value passed to <see cref="Machine.OnCreate(object?)"/>.</param>
+    /// <returns>The handle of the new machine.</returns>
+    /// <remarks>
+    /// Waits for the running state method or locked command of the existing machine, so a machine must not replace itself with this method.
+    /// Handles of the old machine report that it is terminated.
+    /// </remarks>
     public THandle CreateOrReplace(object? createParameter = null)
         => (THandle)this.CreateOrReplaceMachine(createParameter).HandleInstance;
 
-    /// <summary>
-    /// Terminates any existing machine and creates a new machine without creation parameters.
-    /// </summary>
-    /// <returns>The machine handle of type <typeparamref name="THandle"/> for the newly created machine.</returns>
+    /// <inheritdoc cref="CreateOrReplace(object?)"/>
     public THandle CreateOrReplace()
         => this.CreateOrReplace(null);
 
+    /// <inheritdoc/>
     public override bool ContainsActiveMachine()
     {
         if (Volatile.Read(ref this.machine)?.IsActive == true)
@@ -116,6 +135,7 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
         return false;
     }
 
+    /// <inheritdoc/>
     public override Machine.MachineHandle[] GetHandles()
     {
         if (Volatile.Read(ref this.machine)?.HandleInstance is { } obj)

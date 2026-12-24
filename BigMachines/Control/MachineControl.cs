@@ -7,8 +7,12 @@ using Tinyhand.IO;
 namespace BigMachines.Control;
 
 /// <summary>
-/// Defines common operations for a generated machine control.
+/// Provides the common operations of the controls. A control creates, finds, and enumerates machines; the root has one control property per machine type.
 /// </summary>
+/// <remarks>
+/// All members can be used from any thread. The methods that return arrays return snapshots, which do not change when machines are created or terminated later.
+/// A machine must not use its own control in <see cref="Machine.OnCreate(object?)"/> or <see cref="Machine.OnStart"/>, because the control is locked then.
+/// </remarks>
 public abstract class MachineControl : IStructuralObject
 {
     IStructuralRoot? IStructuralObject.StructuralRoot { get; set; }
@@ -32,39 +36,40 @@ public abstract class MachineControl : IStructuralObject
     bool IStructuralObject.ProcessJournalRecord(ref TinyhandReader reader)
         => this is ITinyhandCustomJournal custom && custom.ReadCustomRecord(ref reader);
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="MachineControl"/> class.
+    /// </summary>
     public MachineControl()
     {
     }
 
     /// <summary>
-    /// Gets or sets a <see cref="BigMachineBase"/> instance.
+    /// Gets or sets the root that owns this control. The runtime sets it once.
     /// </summary>
     [IgnoreMember]
     public BigMachineBase BigMachine { get; protected set; } = default!;
 
     /// <summary>
-    /// Gets the number of machines.
+    /// Gets the number of machines in this control. Paused machines are included; terminated machines are removed immediately.
     /// </summary>
     public abstract int Count { get; }
 
     /// <summary>
-    /// Gets the metadata for the managed machine type.
+    /// Gets the metadata of the machine type.
     /// </summary>
     [IgnoreMember]
     public abstract MachineInformation MachineInformation { get; }
 
     /// <summary>
-    /// Returns a snapshot of the current machine handles. The machines themselves remain shared.
+    /// Returns the handles of all machines in this control.
     /// </summary>
-    /// <returns>A snapshot of the current handles.</returns>
+    /// <returns>A snapshot of the handles. It is empty if there are no machines.</returns>
     public abstract Machine.MachineHandle[] GetHandles();
 
     /// <summary>
-    /// Determines whether this control contains any active machines.
+    /// Determines whether at least one machine in this control is running or has a schedule, see <see cref="Machine.MachineHandle.IsActive"/>.
     /// </summary>
-    /// <returns>
-    /// <see langword="true"/> if at least one active machine is present; otherwise, <see langword="false"/>.
-    /// </returns>
+    /// <returns><see langword="true"/> if there is an active machine; otherwise, <see langword="false"/>.</returns>
     public abstract bool ContainsActiveMachine();
 
     /// <summary>
@@ -88,7 +93,7 @@ public abstract class MachineControl : IStructuralObject
     }
 
     /// <summary>
-    /// Reattaches persisted children after the structural parent or contents change.
+    /// For the runtime. Connects the machines to the structure that records journals.
     /// </summary>
     protected virtual void RestoreStructure()
     {
