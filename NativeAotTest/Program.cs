@@ -125,6 +125,10 @@ public static class Program
                 ?? throw new InvalidOperationException("Sequential machine was not restored.");
             Ensure((await restoredSequential.Command.GetValue()).Response == 33, "Sequential-machine state did not round-trip.");
 
+            restored.Start();
+            Ensure(await restored.StopAsync(TimeSpan.FromSeconds(10)), "The restored root did not stop.");
+            Ensure(restoredSingle.GetOperationalState() == OperationalFlags.Paused, "The stop did not pause the machines.");
+
             Console.WriteLine("NativeAOT smoke test passed.");
         }
         finally

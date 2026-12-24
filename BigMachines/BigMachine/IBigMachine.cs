@@ -73,7 +73,8 @@ public interface IBigMachine
     /// <param name="handler">The new handler. It replaces the previous one.</param>
     /// <exception cref="ArgumentNullException"><paramref name="handler"/> is <see langword="null"/>.</exception>
     /// <remarks>
-    /// The timer calls the handler for one exception after another, so the handler must return quickly and is not called before the root is started or after it is stopped.
+    /// The timer calls the handler for one exception after another, so the handler must return quickly. Before the root is started, exceptions stay in the queue.
+    /// During a stop, <see cref="BigMachineBase.StopAsync(System.Threading.CancellationToken)"/> passes the remaining exceptions to the handler. The handler must not wait for that method.
     /// An exception thrown by the handler itself is written to the console.
     /// </remarks>
     public void SetExceptionHandler(MachineExceptionHandler handler);
@@ -82,8 +83,8 @@ public interface IBigMachine
     /// Passes all queued exceptions to the exception handler on the calling thread.
     /// </summary>
     /// <remarks>
-    /// The timer does this automatically. Call this method only while the timer does not run, for example after the root was stopped.
-    /// Unlike on the timer, an exception thrown by the handler propagates to the caller.
+    /// The timer and <see cref="BigMachineBase.StopAsync(System.Threading.CancellationToken)"/> do this automatically. Call this method only while neither is active: before the root is started, or after the stop is complete.
+    /// An exception thrown by the handler propagates to the caller.
     /// </remarks>
     public void ProcessExceptions();
 }

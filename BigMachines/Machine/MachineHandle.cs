@@ -311,5 +311,21 @@ public partial class Machine
 
             static string IdToString(ulong id) => (id & (1ul << 63)) == 0 ? "Command" : "Run";*/
         }
+
+        /// <summary>
+        /// Waits until no state method or locked command of the machine is running, without blocking the thread.
+        /// </summary>
+        /// <param name="pause">Whether to pause the machine then, as <see cref="Pause"/> does.</param>
+        /// <returns>A task that completes after the wait.</returns>
+        internal async ValueTask WaitForIdleAsync(bool pause)
+        {
+            await this.Machine.Semaphore.EnterAsync().ConfigureAwait(false);
+            if (pause && !this.Machine.IsTerminated)
+            {
+                this.Machine.__operationalState__ |= OperationalFlags.Paused;
+            }
+
+            this.Machine.Semaphore.Exit();
+        }
     }
 }

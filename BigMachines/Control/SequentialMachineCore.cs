@@ -52,7 +52,7 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
                         break;
                     }
 
-                    await machine.RunReservedAsync(DateTime.UtcNow, true).ConfigureAwait(false);
+                    await machine.RunReservedAsync(DateTime.UtcNow, true, core.CancellationToken).ConfigureAwait(false);
                 }
             }
 

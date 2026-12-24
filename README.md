@@ -9,7 +9,7 @@ Write a machine as a class and each of its states as a method. A source generato
 - **Schedules**: run a machine periodically, after a delay, at a given time, on demand, or one after another in a queue.
 - **Commands**: call a machine from any thread with typed, asynchronous methods.
 - **Safe by default**: the state methods and commands of one machine never overlap. Different machines run in parallel.
-- **Lifecycle**: callbacks for creation and termination, automatic termination, pause and resume, and a central exception handler.
+- **Lifecycle**: callbacks for creation and termination, automatic termination, pause and resume, a stop that waits for running methods, and a central exception handler.
 - **Persistence**: serialize machines with [Tinyhand](https://github.com/archi-Doc/Tinyhand), or keep them in files with [CrystalData](https://github.com/archi-Doc/CrystalData).
 - **Dependency injection**, **generic machines**, and **Native AOT** are supported.
 
@@ -134,8 +134,7 @@ public static class Program
             await Task.Delay(100);
         }
 
-        root.RequestTermination(); // Stops the timer.
-        await root.WaitForTerminationAsync();
+        await machines.StopAsync(); // Stops the timer, and waits for running methods.
     }
 }
 ```
@@ -247,8 +246,7 @@ handle.Terminate();
 var isTerminated = handle.IsTerminated; // Also IsRunning, IsActive, and GetOperationalState().
 
 // Stop
-root.RequestTermination();
-await root.WaitForTerminationAsync();
+bool stopped = await machines.StopAsync(TimeSpan.FromSeconds(10)); // Waits for running methods. false: not finished in time.
 ```
 
 
@@ -524,28 +522,48 @@ async Task Restart(SampleMachine.Handle handle)
 ```
 
 - To keep a machine after an error, catch the exception in its state method, and return `StateResult.Continue`.
-- The timer calls the handler, so it must return quickly. Exceptions stay in a queue before `Start()` and after the root is stopped. Call `((IBigMachine)machines).ProcessExceptions()` to handle the rest after a stop.
+- The timer calls the handler, so it must return quickly. Exceptions stay in a queue before `Start()`. During a [stop](#stopping), `StopAsync()` passes the remaining ones to the handler. Call `((IBigMachine)machines).ProcessExceptions()` if a command is called later and throws.
 
 
 
 ### Stopping
 
-```csharp
-root.RequestTermination(); // Stops the timer and the workers, and cancels the CancellationToken of all machines.
-await root.WaitForTerminationAsync(); // Waits for the timer and the workers.
+Call `StopAsync` before saving the root or leaving the process. It stops the root, and waits for everything that is still running.
 
-foreach (var control in machines.GetControls())
+```csharp
+if (!await machines.StopAsync(TimeSpan.FromSeconds(10))) // Without an argument, there is no time limit.
 {
-    foreach (var x in control.GetHandles())
-    {
-        x.Pause(); // Waits for the running state method or locked command, and prevents further runs.
-    }
+    Console.WriteLine("A machine is still running.");
 }
 ```
 
-- `WaitForTerminationAsync` does not wait for state methods started by the timer, or for commands. If they must end before the next step, such as saving, call `Pause()` as shown.
+1. The `CancellationToken` of all machines is canceled, and no further run starts. A machine that is due stays due, also in the saved data.
+2. The running state methods and locked commands end. If `OperationCanceledException` leaves a state method, its machine terminates and is not saved, see [Cautions](#cautions).
+3. All machines are paused, so `RunAsync()` does nothing from then on. Commands still work.
+4. Terminated machines are removed and disposed.
+5. The remaining exceptions are passed to the exception handler.
+
+The result is `false` if this takes too long. The stop then continues in the background, and another call waits for it again.
+
 - Stopping does not terminate the machines, so `OnTerminate` and `Dispose` are not called. Call `Terminate()` on the handles if they must run.
-- A stopped root cannot be started again. To stop only this root, use `machines.ExecutionGroup` instead of `root`.
+- Commands with `WithLock = false` are not waited for.
+- A stopped root cannot be started again.
+- A machine or the exception handler must not await `StopAsync`, because it would wait for itself. Start the stop there with `_ = this.BigMachine.StopAsync();`.
+
+This program runs until a machine or Ctrl+C stops the root.
+
+```csharp
+Console.CancelKeyPress += (sender, e) =>
+{
+    e.Cancel = true; // Let the program end normally.
+    _ = machines.StopAsync();
+};
+
+await machines.ExecutionGroup.WaitForTerminationAsync(); // Waits until the stop is requested.
+await machines.StopAsync(); // Waits for running methods.
+```
+
+`root.RequestTermination()` stops the root too, together with all other work of the `ExecutionRoot`, but does not wait.
 
 
 
@@ -690,8 +708,7 @@ machines.Start();
 
 // The application runs here.
 
-unit.Context.ExecutionRoot.RequestTermination();
-await machines.ExecutionGroup.WaitForTerminationAsync(); // To wait for running state methods too, see Stopping.
+await machines.StopAsync(); // Waits for running methods.
 await crystalControl.StoreAndRip(); // Saves the root.
 ```
 
@@ -748,6 +765,7 @@ BigMachines supports trimming and Native AOT. The source generator registers all
 
 - **Inside a machine, do not use the handle of the same machine.** State methods, locked commands, `CanExit`/`CanEnter`, and `OnTerminate` hold the lock of the machine, which is not reentrant. Waiting there for `RunAsync`, a locked command, `Terminate`, `Pause`, `Resume`, `ChangeState`, or a `Set...` method of its handle never ends. Use the members of `this`, as shown in the [cheat sheet](#cheat-sheet).
 - **Do not let machines wait for each other.** If a locked method of A awaits a locked command of B, and B awaits A, both stop forever. This is not detected.
+- **Do not await `StopAsync` in a state method, a locked command, or the exception handler.** It waits for them, so it never ends. See [Stopping](#stopping).
 - **In `OnCreate` and `OnStart`, initialize only the machine itself.** The control is locked while they run, so using the control of the same machine causes a deadlock or endless recursion. A machine created in another control can be lost while a root is being deserialized. Do such work in the first state method.
 - **Use `LockMemberName = nameof(Semaphore)` with care.** Do not combine it with `partial` properties (or `[Key(AddProperty = ...)]`): their setters acquire the same lock, so assigning one in a state method or a locked command never returns. Do not use the control of the same machine in these methods either, because serialization locks the control first, and then the machine.
 

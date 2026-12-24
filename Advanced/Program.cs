@@ -80,6 +80,7 @@ public class Program
         // var bigMachine2 = TinyhandSerializer.Deserialize<BigMachine>(bin);
 
         await bigMachine.ExecutionGroup.WaitForTerminationAsync();
+        await bigMachine.StopAsync(); // Wait for the running methods before saving.
 
         await crystalControl.StoreAndRip();
         await root.WaitForTerminationAsync(TerminationOptions.IncludeIndependent); // Wait for the termination infinitely.
