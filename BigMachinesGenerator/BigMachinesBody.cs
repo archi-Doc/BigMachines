@@ -347,10 +347,12 @@ public class BigMachinesBody : VisceralBody<BigMachinesObject>
         ssb.AppendLine();
         using (var scopeCrossLink = ssb.ScopeNamespace(ns!))
         {
+            ssb.AppendLine("/// <summary>Registers the machine types of this assembly.</summary>");
             using (var scopeClass = ssb.ScopeBrace("public static class BigMachinesModule" + assemblyId))
             {
                 ssb.AppendLine("private static bool Initialized;");
                 ssb.AppendLine();
+                ssb.AppendLine("/// <summary>Registers the machine types of this assembly. It is called automatically when the assembly is loaded, unless <c>UseModuleInitializer</c> is <c>false</c>.</summary>");
                 if (generator.UseModuleInitializer)
                 {
                     ssb.AppendLine("[ModuleInitializer]");
@@ -399,6 +401,7 @@ public class BigMachinesBody : VisceralBody<BigMachinesObject>
         }
 
         ssb.AppendLine();
+        ssb.AppendLine("/// <summary>Provides the methods that run a command on all machines of a control.</summary>");
         using (var scopeExtension = ssb.ScopeBrace("public static class AllCommandExtensions"))
         {
             foreach (var x in this.AllCommands)
@@ -426,6 +429,8 @@ public class BigMachinesBody : VisceralBody<BigMachinesObject>
         var handles = identifier.GetIdentifier();
         var results = identifier.GetIdentifier();
         var index = identifier.GetIdentifier();
+        ssb.AppendLine("/// <summary>Runs the command on all machines of the control, one after another.</summary>");
+        ssb.AppendLine("/// <returns>The identifier and the result of each machine.</returns>");
         using (var scopeMethod = ssb.ScopeBrace($"public static async Task<{resultType}[]> All{commandMethod.Name}(this MultiMachineControl<{identifierType}, {handleType}> {control}{param}{commandMethod.ParameterTypesAndNames})"))
         {
             ssb.AppendLine($"var {handles} = {control}.GetHandles();");

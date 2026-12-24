@@ -11,26 +11,56 @@ using BigMachines.Control;
 namespace BigMachines;
 
 /// <summary>
-/// Provides the root runtime for a generated collection of machine controls.
+/// Provides the runtime of a big-machine root, which owns the controls, the timer, and the exception queue.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Do not derive from this class directly. Mark a partial class with <see cref="BigMachineObjectAttribute"/>, and the source generator derives it from this class.
+/// </para>
+/// <para>
+/// Life cycle: create the root with an <see cref="ExecutionRoot"/>, call <see cref="Start"/>, and stop it by requesting the termination of the <see cref="ExecutionRoot"/>.
+/// Machines can be created, sent commands, and run with <see cref="Machine.MachineHandle.RunAsync"/> at any time.
+/// Schedules, lifespans, dedicated workers, and the exception handler work only between start and stop. A stopped root cannot be started again.
+/// </para>
+/// <para>
+/// The controls of the root and the handles of the machines can be used from any thread.
+/// </para>
+/// </remarks>
+/// <example>
+/// <code>
+/// var root = new ExecutionRoot();
+/// var machines = new AppMachines(root); // A class marked with [BigMachineObject].
+/// machines.Start();
+///
+/// // Use the controls, for example machines.CounterMachine.GetOrCreate(1).
+///
+/// root.RequestTermination();
+/// await root.WaitForTerminationAsync();
+/// </code>
+/// </example>
 public abstract partial class BigMachineBase : IBigMachine
 {
     /// <summary>
-    /// The name of the execution group used by each root.
+    /// The name of <see cref="ExecutionGroup"/>.
     /// </summary>
     public const string ExecutionGroupName = "BigMachine";
 
     #region FieldAndProperty
 
     /// <summary>
-    /// Gets the group that owns the timer and sequential workers.
+    /// Gets the execution group that owns the timer and the dedicated workers. It is a child of the <see cref="ExecutionRoot"/> passed to the constructor.
     /// </summary>
+    /// <remarks>
+    /// To stop only this root, call <c>ExecutionGroup.RequestTermination()</c> and await <c>ExecutionGroup.WaitForTerminationAsync()</c>.
+    /// Waiting covers the timer and the dedicated workers, but not the state methods started by the timer or the commands that are still running.
+    /// Stopping does not terminate the machines, so <see cref="Machine.OnTerminate"/> is not called.
+    /// </remarks>
     public ExecutionGroup ExecutionGroup { get; }
 
     BigMachineCore IBigMachine.Core => this.core;
 
     /// <summary>
-    /// Gets the cancellation token for this root's timer.
+    /// Gets the token that is canceled when this root is stopped. Machines get the same token from <see cref="Machine.CancellationToken"/>.
     /// </summary>
     public CancellationToken CancellationToken => this.core.CancellationToken;
 
@@ -46,9 +76,9 @@ public abstract partial class BigMachineBase : IBigMachine
     #endregion
 
     /// <summary>
-    /// Initializes a new instance of the <see cref="BigMachineBase"/> class.
+    /// Initializes a new instance of the <see cref="BigMachineBase"/> class. The generated constructor of the root calls it.
     /// </summary>
-    /// <param name="root">The execution root that owns this instance.</param>
+    /// <param name="root">The execution root that owns this root. Terminating it stops the timer and the dedicated workers.</param>
     public BigMachineBase(ExecutionRoot root)
     {
         this.ExecutionGroup = new(root, false, ExecutionGroupName);
@@ -57,25 +87,29 @@ public abstract partial class BigMachineBase : IBigMachine
     }
 
     /// <summary>
-    /// Gets the runtime-only control for manually registered machines.
+    /// Gets the control for machines without a control property in this root. It manages at most one machine per machine type and does not persist them.
     /// </summary>
     public ManualMachineControl ManualControl { get; } = new();
 
     /// <summary>
-    /// Returns a snapshot of this root's controls. The controls themselves remain shared.
+    /// Returns all controls of this root: <see cref="ManualControl"/> first, followed by the generated controls.
     /// </summary>
-    /// <returns>The current controls, including the manual control.</returns>
+    /// <returns>A new array of the controls.</returns>
     public abstract MachineControl[] GetControls();
 
     /// <summary>
-    /// Gets the controls for internal processing without requiring a public snapshot.
+    /// Returns the controls for internal processing. The generated class overrides this method to avoid copying the array.
     /// </summary>
-    /// <returns>The controls, including the manual control. Callers must not modify the array.</returns>
+    /// <returns>The controls, including <see cref="ManualControl"/>. The array must not be modified.</returns>
     protected virtual MachineControl[] GetControlsCore() => this.GetControls();
 
     /// <summary>
-    /// Starts periodic processing and invokes the startup hook.
+    /// Starts the timer and the dedicated workers, and creates the machines marked with <see cref="MachineObjectAttribute.CreateOnStart"/>.
     /// </summary>
+    /// <remarks>
+    /// Without this call, machines do not run on their schedules and the exception handler is not called.
+    /// Calling it again only creates the <see cref="MachineObjectAttribute.CreateOnStart"/> machines that no longer exist.
+    /// </remarks>
     public void Start()
     {
         this.core.SendSignal(ExecutionSignal.Start);
@@ -122,7 +156,7 @@ public abstract partial class BigMachineBase : IBigMachine
     }
 
     /// <summary>
-    /// Runs after the timer receives its start signal.
+    /// Runs when <see cref="Start"/> is called. The generated class overrides this method, so a root class cannot declare it.
     /// </summary>
     protected virtual void OnStart()
     {
@@ -130,33 +164,22 @@ public abstract partial class BigMachineBase : IBigMachine
 
     #region Exception
 
-    /// <summary>
-    /// Gets the number of exceptions queued.
-    /// </summary>
-    /// <returns>The number of exceptions queued.</returns>
+    /// <inheritdoc/>
     int IBigMachine.GetExceptionCount()
         => this.exceptionQueue.Count;
 
-    /// <summary>
-    /// Adds an exception to this root's queue.
-    /// </summary>
-    /// <param name="exception">The exception to be queued.</param>
+    /// <inheritdoc/>
     void IBigMachine.ReportException(MachineExceptionInfo exception)
         => this.exceptionQueue.Enqueue(exception);
 
-    /// <summary>
-    /// Sets an exception handler.
-    /// </summary>
-    /// <param name="handler">The exception handler.</param>
+    /// <inheritdoc/>
     void IBigMachine.SetExceptionHandler(MachineExceptionHandler handler)
     {
         ArgumentNullException.ThrowIfNull(handler);
         Volatile.Write(ref this.exceptionHandler, handler);
     }
 
-    /// <summary>
-    /// Processes queued exceptions using the current exception handler.
-    /// </summary>
+    /// <inheritdoc/>
     void IBigMachine.ProcessExceptions()
     {
         while (this.exceptionQueue.TryDequeue(out var exception))

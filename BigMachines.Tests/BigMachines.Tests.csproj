@@ -13,7 +13,7 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <PackageReference Include="Arc.Threading" Version="0.59.0" />
-    <PackageReference Include="Tinyhand" Version="0.150.0" />
+    <PackageReference Include="Tinyhand" Version="0.151.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

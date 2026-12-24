@@ -12,11 +12,25 @@ using ValueLink;
 namespace BigMachines.Control;
 
 /// <summary>
-/// Manages identified machines without execution-order guarantees.
+/// Manages one machine per identifier. The machines run independently of each other and in parallel. The root has a property of this type for each machine that derives from <see cref="Machine{TIdentifier}"/>, unless another control is selected.
 /// </summary>
-/// <typeparam name="TIdentifier">The machine identifier type.</typeparam>
+/// <typeparam name="TIdentifier">The type of the machine identifier.</typeparam>
 /// <typeparam name="TMachine">The machine type.</typeparam>
-/// <typeparam name="THandle">The generated machine handle type.</typeparam>
+/// <typeparam name="THandle">The generated <c>Handle</c> class of the machine.</typeparam>
+/// <example>
+/// <code>
+/// var handle = machines.CounterMachine.GetOrCreate(1);
+/// if (machines.CounterMachine.TryGet(2, out var other))
+/// {
+///     other.Terminate();
+/// }
+///
+/// foreach (var x in machines.CounterMachine.GetHandles())
+/// {
+///     Console.WriteLine(x.Identifier);
+/// }
+/// </code>
+/// </example>
 [TinyhandObject]
 public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THandle> : MultiMachineControl<TIdentifier, THandle>, ITinyhandSerializable<UnorderedMachineControl<TIdentifier, TMachine, THandle>>, ITinyhandCustomJournal, ITinyhandSingleLayoutSerializable
     where TIdentifier : notnull
@@ -25,12 +39,17 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
 {
     #region FieldAndProperty
 
+    /// <inheritdoc/>
     public override MachineInformation MachineInformation { get; }
 
     private Item.GoshujinClass items;
 
     #endregion
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="UnorderedMachineControl{TIdentifier, TMachine, THandle}"/> class. The generated root creates its controls.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The machine type is not registered.</exception>
     public UnorderedMachineControl()
         : base()
     {
@@ -38,6 +57,10 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
         this.items = new();
     }
 
+    /// <summary>
+    /// For generated code. Connects this control to its root.
+    /// </summary>
+    /// <param name="bigMachine">The root that owns this control.</param>
     public void Attach(BigMachineBase bigMachine)
     {
         this.BigMachine = bigMachine;
@@ -45,11 +68,12 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
     }
 
     /// <summary>
-    /// Registers the formatter for the closed generic item type.
+    /// For generated code. Registers the formatter that serializes the machines of this control.
     /// </summary>
     public static void RegisterTinyhandFormatter()
         => Tinyhand.Resolvers.GeneratedResolver.RegisterObject<Item>();
 
+    /// <inheritdoc/>
     protected override void RestoreStructure()
     {
         using (this.items.LockObject.EnterScope())
@@ -115,6 +139,7 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
 
     #region Abstract
 
+    /// <inheritdoc/>
     public override int Count
     {
         get
@@ -126,6 +151,10 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
         }
     }
 
+    /// <summary>
+    /// Returns the identifiers of all machines in this control, in no particular order.
+    /// </summary>
+    /// <returns>A snapshot of the identifiers. It is empty if there are no machines.</returns>
     public override TIdentifier[] GetIdentifiers()
     {
         using (this.items.LockObject.EnterScope())
@@ -141,6 +170,7 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
         }
     }
 
+    /// <inheritdoc/>
     public override bool ContainsActiveMachine()
     {
         using (this.items.LockObject.EnterScope())
@@ -157,6 +187,10 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
         return false;
     }
 
+    /// <summary>
+    /// Returns the handles of all machines in this control, in no particular order.
+    /// </summary>
+    /// <returns>A snapshot of the handles. It is empty if there are no machines.</returns>
     public override THandle[] GetHandles()
     {
         using (this.items.LockObject.EnterScope())
@@ -209,11 +243,11 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
     #region Main
 
     /// <summary>
-    /// Attempts to retrieve a machine handle by its identifier.
+    /// Gets the handle of the machine with the specified identifier if it exists. Does not create a machine.
     /// </summary>
-    /// <param name="identifier">The identifier of the machine to retrieve.</param>
-    /// <param name="handle">When this method returns, contains the machine handle associated with the specified identifier, if found; otherwise, the default value.</param>
-    /// <returns><see langword="true"/> if the machine was found; otherwise, <see langword="false"/>.</returns>
+    /// <param name="identifier">The identifier of the machine.</param>
+    /// <param name="handle">The handle, or <see langword="null"/> if there is no machine.</param>
+    /// <returns><see langword="true"/> if the machine exists; otherwise, <see langword="false"/>.</returns>
     public bool TryGet(TIdentifier identifier, [MaybeNullWhen(false)] out THandle handle)
     {
         using (this.items.LockObject.EnterScope())
@@ -232,11 +266,15 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
     }
 
     /// <summary>
-    /// Gets an existing machine or creates a new one if it doesn't exist, using the specified creation parameter.
+    /// Gets the handle of the machine with the specified identifier, and creates the machine if it does not exist.
     /// </summary>
     /// <param name="identifier">The identifier of the machine.</param>
-    /// <param name="createParameter">The parameter to pass to the machine's creation process if a new machine is created.</param>
-    /// <returns>The machine handle for the existing or newly created machine.</returns>
+    /// <param name="createParameter">The value passed to <see cref="Machine.OnCreate(object?)"/>. It is ignored if the machine already exists.</param>
+    /// <returns>The handle of the existing or new machine.</returns>
+    /// <remarks>
+    /// Creating a machine calls its <see cref="Machine.OnCreate(object?)"/> and <see cref="Machine.OnStart"/>. If they throw, the exception propagates to the caller and no machine is created.
+    /// Creating does not run the machine: it runs on its schedule or with <see cref="Machine.MachineHandle.RunAsync"/>.
+    /// </remarks>
     public THandle GetOrCreate(TIdentifier identifier, object? createParameter)
     {
         using (this.items.LockObject.EnterScope())
@@ -250,20 +288,20 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
         }
     }
 
-    /// <summary>
-    /// Gets an existing machine or creates a new one if it doesn't exist.
-    /// </summary>
-    /// <param name="identifier">The identifier of the machine.</param>
-    /// <returns>The machine handle for the existing or newly created machine.</returns>
+    /// <inheritdoc cref="GetOrCreate(TIdentifier, object?)"/>
     public THandle GetOrCreate(TIdentifier identifier)
         => this.GetOrCreate(identifier, null);
 
     /// <summary>
-    /// Creates a new machine with the specified identifier, terminating any existing machine with the same identifier first, using the specified creation parameter.
+    /// Terminates the machine with the specified identifier, if any, and creates a new one.
     /// </summary>
     /// <param name="identifier">The identifier of the machine.</param>
-    /// <param name="createParameter">The parameter to pass to the machine's creation process.</param>
-    /// <returns>The machine handle for the newly created machine.</returns>
+    /// <param name="createParameter">The value passed to <see cref="Machine.OnCreate(object?)"/>.</param>
+    /// <returns>The handle of the new machine.</returns>
+    /// <remarks>
+    /// Waits for the running state method or locked command of the existing machine, so a machine must not replace itself with this method.
+    /// Handles of the old machine report that it is terminated.
+    /// </remarks>
     public THandle CreateOrReplace(TIdentifier identifier, object? createParameter)
     {
         Machine.MachineHandle? handle = default;
@@ -286,11 +324,7 @@ Loop:
         }
     }
 
-    /// <summary>
-    /// Creates a new machine with the specified identifier, terminating any existing machine with the same identifier first.
-    /// </summary>
-    /// <param name="identifier">The identifier of the machine.</param>
-    /// <returns>The machine handle for the newly created machine.</returns>
+    /// <inheritdoc cref="CreateOrReplace(TIdentifier, object?)"/>
     public THandle CreateOrReplace(TIdentifier identifier)
         => this.CreateOrReplace(identifier, null);
 

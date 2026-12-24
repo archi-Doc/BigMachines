@@ -295,6 +295,8 @@ internal class BigMachine : IEquatable<BigMachine>
 
     public void GenerateConstructor(ScopingStringBuilder ssb, GeneratorInformation info)
     {
+        ssb.AppendLine("/// <summary>Initializes a new instance of this root. Call <c>Start</c> to start the timer.</summary>");
+        ssb.AppendLine("/// <param name=\"root\">The execution root that owns this root. Terminating it stops the timer and the dedicated workers.</param>");
         using (var scopeMethod = ssb.ScopeBrace($"public {this.SimpleName}(Arc.Threading.ExecutionRoot root) : base(root)"))
         {
             var sb = new StringBuilder();
@@ -330,6 +332,12 @@ internal class BigMachine : IEquatable<BigMachine>
         foreach (var x in this.Machines.Values)
         {
             ssb.AppendLine($"private {x.ControlType} _{x.Name};");
+            ssb.AppendLine(x.Control switch
+            {
+                MachineControlKind.Single => "/// <summary>Gets the control that manages at most one machine of this type.</summary>",
+                MachineControlKind.Sequential => "/// <summary>Gets the control that manages one machine per identifier in a queue.</summary>",
+                _ => "/// <summary>Gets the control that manages one machine per identifier.</summary>",
+            });
             ssb.AppendLine($"{x.MachineObject.AccessibilityName} {x.ControlType} {x.Name} => this._{x.Name};");
         }
     }
