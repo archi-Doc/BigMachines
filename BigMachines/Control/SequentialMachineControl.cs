@@ -52,8 +52,8 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     public void Attach(BigMachineBase bigMachine)
     {
         this.BigMachine = bigMachine;
-        this.cores = new SequentialCore[this.MachineInformation.WorkerCount];
-        for (var i = 0; i < this.MachineInformation.WorkerCount; i++)
+        this.cores = new SequentialCore[Math.Max(0, this.MachineInformation.WorkerCount)];
+        for (var i = 0; i < this.cores.Length; i++)
         {
             this.cores[i] = new(this.BigMachine.ExecutionGroup, this);
         }
@@ -101,6 +101,12 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
             {
                 child.SetupStructure(this, 1);
             }
+        }
+
+        public static TIdentifier? ReadIdentifier(ref TinyhandReader reader)
+        {// Item: [Identifier, Machine]
+            reader.ReadArrayHeader();
+            return TinyhandSerializer.Deserialize<TIdentifier>(ref reader);
         }
 
         public bool ReadMachineRecord(ref TinyhandReader reader)
@@ -218,21 +224,6 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
         }
     }
 
-    internal override TMachine[] GetMachines()
-    {
-        using (this.items.LockObject.EnterScope())
-        {
-            var result = this.items.Count == 0 ? Array.Empty<TMachine>() : new TMachine[this.items.Count];
-            var index = 0;
-            foreach (var item in this.items.SequentialChain)
-            {
-                result[index++] = item.Machine;
-            }
-
-            return result;
-        }
-    }
-
     internal override bool RemoveMachine(Machine machine)
     {
         if (machine is not Machine<TIdentifier> m)
@@ -280,16 +271,13 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
             }
             else
             {
-                if (!this.items.SequentialChain.TryPeek(out var first))
-                {
-                    return;
-                }
-
+                var first = true;
                 foreach (var item in this.items.SequentialChain)
                 {
-                    if (ReferenceEquals(item, first) && item.Machine.OperationalState == 0)
+                    if (first)
                     {
                         runner.Add(item.Machine);
+                        first = false;
                     }
                     else
                     {
@@ -332,25 +320,19 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     /// <returns>The new handle, or <see langword="null"/> if the identifier exists.</returns>
     public THandle? TryCreate(TIdentifier identifier, object? createParameter = null)
     {
+        THandle handle;
         using (this.items.LockObject.EnterScope())
         {
-            if (this.items.IdentifierChain.TryGetValue(identifier, out var item))
+            if (this.items.IdentifierChain.TryGetValue(identifier, out _))
             {
                 return default;
             }
-            else
-            {
-                var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
-                machine.Identifier = identifier;
-                machine.PrepareCreateStart(this, createParameter);
-                item = new(identifier, machine);
-                item.Goshujin = this.items;
-                item.RestoreStructure();
-                this.PulseCore();
-            }
 
-            return (THandle)item.Machine.HandleInstance;
+            handle = this.CreateMachine(identifier, createParameter);
         }
+
+        this.PulseCore();
+        return handle;
     }
 
     /// <summary>
@@ -361,26 +343,35 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
     /// <returns>The existing or new handle.</returns>
     public THandle GetOrCreate(TIdentifier identifier, object? createParameter = null)
     {
+        THandle handle;
         using (this.items.LockObject.EnterScope())
         {
-            if (!this.items.IdentifierChain.TryGetValue(identifier, out var item))
+            if (this.items.IdentifierChain.TryGetValue(identifier, out var item))
             {
-                var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
-                machine.Identifier = identifier;
-                machine.PrepareCreateStart(this, createParameter);
-                item = new(identifier, machine);
-                item.Goshujin = this.items;
-                item.RestoreStructure();
-                this.PulseCore();
+                return (THandle)item.Machine.HandleInstance;
             }
 
-            return (THandle)item.Machine.HandleInstance;
+            handle = this.CreateMachine(identifier, createParameter);
         }
+
+        this.PulseCore();
+        return handle;
+    }
+
+    private THandle CreateMachine(TIdentifier identifier, object? createParameter)
+    {// Locked
+        var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
+        machine.Identifier = identifier;
+        machine.PrepareCreateStart(this, createParameter);
+        Item item = new(identifier, machine);
+        item.Goshujin = this.items;
+        item.RestoreStructure();
+        return (THandle)machine.HandleInstance;
     }
 
     #endregion
 
-    internal override void OnMachineResumed()
+    internal override void OnMachineAvailable()
         => this.PulseCore();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -482,13 +473,15 @@ public sealed partial class SequentialMachineControl<TIdentifier, TMachine, THan
                 return false;
             }
 
-            foreach (var item in this.items.SequentialChain)
-            {
-                if (!item.Machine.IsPreparedFor(this))
+            if (record == JournalRecordType.AddItem)
+            {// Only the added item needs to be started and attached.
+                var identifier = Item.ReadIdentifier(ref fork);
+                if (identifier is null || !this.items.IdentifierChain.TryGetValue(identifier, out var item))
                 {
-                    item.Machine.PrepareStart(this);
+                    return false;
                 }
 
+                item.Machine.PrepareStart(this);
                 item.RestoreStructure();
             }
         }

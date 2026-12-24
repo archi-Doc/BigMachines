@@ -419,7 +419,7 @@ public class BigMachinesObject : VisceralObjectBase<BigMachinesObject>
 
         if (this.MachineObject == null)
         {
-            this.Body.ReportDiagnostic(BigMachinesBody.Error_NotDerived, this.Location);
+            this.Body.ReportDiagnostic(BigMachinesBody.Error_NotDerived, this.Location, this.FullName);
             return;
         }
 
@@ -894,22 +894,32 @@ ModuleInitializerClass_Added:
             }
 
             ssb.AppendLine();
-            ssb.AppendLine($"var current = Unsafe.As<int, {this.StateName}>(ref this.__machineState__);");
-            ssb.AppendLine("bool canExit = current switch");
-            ssb.AppendLine("{");
-            ssb.IncrementIndent();
-            foreach (var x in this.StateMethodList)
+            if (this.StateMethodList.Any(x => x.CanExit))
             {
-                if (x.CanExit)
+                ssb.AppendLine($"var current = Unsafe.As<int, {this.StateName}>(ref this.__machineState__);");
+                ssb.AppendLine("bool canExit = current switch");
+                ssb.AppendLine("{");
+                ssb.IncrementIndent();
+                foreach (var x in this.StateMethodList)
                 {
-                    ssb.AppendLine($"State.{x.EscapedName} => this.{x.Name}{StateMethod.CanExitName}(),");
+                    if (x.CanExit)
+                    {
+                        ssb.AppendLine($"State.{x.EscapedName} => this.{x.Name}{StateMethod.CanExitName}(),");
+                    }
                 }
-            }
 
-            ssb.AppendLine("_ => true,");
-            ssb.DecrementIndent();
-            ssb.AppendLine("};");
-            ssb.AppendLine();
+                ssb.AppendLine("_ => true,");
+                ssb.DecrementIndent();
+                ssb.AppendLine("};");
+                ssb.AppendLine();
+
+                using (var scope2 = ssb.ScopeBrace("if (!canExit)"))
+                {// Do not evaluate the entry guard of the next state.
+                    ssb.AppendLine("return ChangeStateResult.UnableToExit;");
+                }
+
+                ssb.AppendLine();
+            }
 
             ssb.AppendLine($"var next = Unsafe.As<int, {this.StateName}>(ref state);");
             ssb.AppendLine("bool canEnter = next switch");
@@ -932,27 +942,20 @@ ModuleInitializerClass_Added:
             ssb.AppendLine("};");
             ssb.AppendLine();
 
-            using (var scope2 = ssb.ScopeBrace("if (!canExit)"))
-            {
-                ssb.AppendLine("return ChangeStateResult.UnableToExit;");
-            }
-
-            using (var scope2 = ssb.ScopeBrace("else if (!canEnter)"))
+            using (var scope2 = ssb.ScopeBrace("if (!canEnter)"))
             {
                 ssb.AppendLine("return ChangeStateResult.UnableToEnter;");
             }
 
-            using (var scope2 = ssb.ScopeBrace("else"))
+            ssb.AppendLine();
+            ssb.AppendLine($"this.MachineState = state;");
+            using (var scope2 = ssb.ScopeBrace("if (rerun)"))
             {
-                ssb.AppendLine($"this.MachineState = state;");
-                using (var scope3 = ssb.ScopeBrace("if (rerun)"))
-                {
-                    ssb.AppendLine($"this.__requestRerun__ = true;");
-                }
-
-                ssb.AppendLine();
-                ssb.AppendLine("return ChangeStateResult.Success;");
+                ssb.AppendLine($"this.__requestRerun__ = true;");
             }
+
+            ssb.AppendLine();
+            ssb.AppendLine("return ChangeStateResult.Success;");
         }
 
         ssb.AppendLine();

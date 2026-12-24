@@ -81,9 +81,9 @@ public partial class Machine
                 }
 
                 this.Machine.__operationalState__ &= ~OperationalFlags.Paused;
-                this.Machine.MachineControl?.OnMachineResumed();
             }
 
+            this.Machine.NotifyAvailable();
             return true;
         }
 
@@ -214,9 +214,11 @@ public partial class Machine
         public async Task RunAsync()
         {
             await this.Machine.Semaphore.EnterAsync().ConfigureAwait(false);
+            var terminate = false;
             try
             {
-                if (await this.Machine.RunMachine(RunType.Manual, DateTime.UtcNow).ConfigureAwait(false) == StateResult.Terminate)
+                terminate = await this.Machine.RunMachine(RunType.Manual, DateTime.UtcNow).ConfigureAwait(false) == StateResult.Terminate;
+                if (terminate)
                 {
                     this.Machine.Terminate();
                 }
@@ -225,9 +227,13 @@ public partial class Machine
             {
                 this.Machine.Semaphore.Exit();
 
-                if (this.Machine.IsTerminated)
+                if (terminate)
                 {
                     this.Machine.RemoveFromControl();
+                }
+                else
+                {// Dedicated workers skipped this machine while it was running.
+                    this.Machine.NotifyAvailable();
                 }
             }
 

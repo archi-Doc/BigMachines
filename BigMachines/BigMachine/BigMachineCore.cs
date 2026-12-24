@@ -17,7 +17,16 @@ public partial class BigMachineBase
         /// <summary>
         /// Gets or sets the polling interval in milliseconds. The default is 500.
         /// </summary>
-        public int TimeIntervalInMilliseconds { get; set; } = 500; // 500 ms
+        /// <exception cref="ArgumentOutOfRangeException">The value is negative and is not <see cref="Timeout.Infinite"/>.</exception>
+        public int TimeIntervalInMilliseconds
+        {
+            get;
+            set
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(value, Timeout.Infinite);
+                field = value;
+            }
+        } = 500; // 500 ms
 
         /// <summary>
         /// Initializes a new instance of the <see cref="BigMachineCore"/> class with a delayed start.
@@ -37,16 +46,23 @@ public partial class BigMachineBase
             var bigMachine = core.bigMachine;
             var controls = bigMachine.GetControlsCore();
             var runner = new MachineRunner();
-            while (!core.IsTerminated)
+            while (core.CanContinue)
             {
                 if (await core.TryDelay(core.TimeIntervalInMilliseconds).ConfigureAwait(false) == false)
                 {// Terminated
                     break;
                 }
 
-                while (core.bigMachine.exceptionQueue.TryDequeue(out var exception))
+                while (bigMachine.exceptionQueue.TryDequeue(out var exception))
                 {
-                    Volatile.Read(ref bigMachine.exceptionHandler)(exception);
+                    try
+                    {
+                        Volatile.Read(ref bigMachine.exceptionHandler)(exception);
+                    }
+                    catch (Exception handlerException)
+                    {// A failing handler must not stop the timer.
+                        DefaultExceptionHandler(new(exception.Machine, handlerException));
+                    }
                 }
 
                 var utcNow = DateTime.UtcNow;

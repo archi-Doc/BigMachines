@@ -27,7 +27,6 @@ public abstract partial class Machine
     private static readonly Task<StateResult> ContinueTask = Task.FromResult(StateResult.Continue);
     private static readonly Task<StateResult> TerminateTask = Task.FromResult(StateResult.Terminate);
     private static uint serialNumber;
-    private int removed;
     private int runQueued;
 
     private static void DecreaseRemaining(ref long remaining, long elapsed)
@@ -73,7 +72,7 @@ public abstract partial class Machine
 
         // The control sets up the structure after publishing the machine; changes made by OnCreate/OnStart are persisted by its addition record.
         this.__operationalState__ = default; // Operational flags are not persisted.
-        if (this.DefaultInterval != TimeSpan.Zero && this.__timeUntilRun__ == long.MaxValue)
+        if (this.DefaultInterval > TimeSpan.Zero && this.__timeUntilRun__ == long.MaxValue)
         {
             this.__timeUntilRun__ = 0;
         }
@@ -84,9 +83,6 @@ public abstract partial class Machine
         this.Prepare(control);
         this.OnStart();
     }
-
-    internal bool IsPreparedFor(MachineControl control)
-        => ReferenceEquals(this.__machineControl__, control);
 
     internal void PrepareCreateStart(MachineControl control, object? createParameter)
     {// Create machine
@@ -122,16 +118,7 @@ public abstract partial class Machine
                 return;
             }
 
-            if (this is IStructuralObject structuralObject &&
-                structuralObject.TryGetJournalWriter(out var root, out var writer, true))
-            {
-                writer.WriteKeyRecord();
-                writer.Write(1);
-                writer.WriteValueRecord();
-                writer.Write(value);
-                root.AddJournalAndDispose(ref writer);
-            }
-
+            this.WriteJournal(1, value);
             this.__machineState__ = value;
         }
     }
@@ -157,16 +144,7 @@ public abstract partial class Machine
                 return;
             }
 
-            if (this is IStructuralObject structuralObject &&
-                structuralObject.TryGetJournalWriter(out var root, out var writer, true))
-            {
-                writer.WriteKeyRecord();
-                writer.Write(2);
-                writer.WriteValueRecord();
-                writer.Write(value.Ticks);
-                root.AddJournalAndDispose(ref writer);
-            }
-
+            this.WriteJournal(2, value.Ticks);
             Volatile.Write(ref this.__timeUntilRun__, value.Ticks);
         }
     }
@@ -192,16 +170,7 @@ public abstract partial class Machine
                 return;
             }
 
-            if (this is IStructuralObject structuralObject &&
-                structuralObject.TryGetJournalWriter(out var root, out var writer, true))
-            {
-                writer.WriteKeyRecord();
-                writer.Write(3);
-                writer.WriteValueRecord();
-                writer.Write(value);
-                root.AddJournalAndDispose(ref writer);
-            }
-
+            this.WriteJournal(3, value);
             this.__lastRunTime__ = value;
         }
     }
@@ -227,16 +196,7 @@ public abstract partial class Machine
                 return;
             }
 
-            if (this is IStructuralObject structuralObject &&
-                structuralObject.TryGetJournalWriter(out var root, out var writer, true))
-            {
-                writer.WriteKeyRecord();
-                writer.Write(4);
-                writer.WriteValueRecord();
-                writer.Write(value);
-                root.AddJournalAndDispose(ref writer);
-            }
-
+            this.WriteJournal(4, value);
             this.__nextRunTime__ = value;
         }
     }
@@ -263,16 +223,7 @@ public abstract partial class Machine
                 return;
             }
 
-            if (this is IStructuralObject structuralObject &&
-                structuralObject.TryGetJournalWriter(out var root, out var writer, true))
-            {
-                writer.WriteKeyRecord();
-                writer.Write(5);
-                writer.WriteValueRecord();
-                writer.Write(value.Ticks);
-                root.AddJournalAndDispose(ref writer);
-            }
-
+            this.WriteJournal(5, value.Ticks);
             Volatile.Write(ref this.__lifespan__, value.Ticks);
         }
     }
@@ -298,17 +249,34 @@ public abstract partial class Machine
                 return;
             }
 
-            if (this is IStructuralObject structuralObject &&
-                structuralObject.TryGetJournalWriter(out var root, out var writer, true))
-            {
-                writer.WriteKeyRecord();
-                writer.Write(6);
-                writer.WriteValueRecord();
-                writer.Write(value);
-                root.AddJournalAndDispose(ref writer);
-            }
-
+            this.WriteJournal(6, value);
             this.__terminationTime__ = value;
+        }
+    }
+
+    private void WriteJournal(int key, long value)
+    {
+        if (this is IStructuralObject structuralObject &&
+            structuralObject.TryGetJournalWriter(out var root, out var writer, true))
+        {
+            writer.WriteKeyRecord();
+            writer.Write(key);
+            writer.WriteValueRecord();
+            writer.Write(value);
+            root.AddJournalAndDispose(ref writer);
+        }
+    }
+
+    private void WriteJournal(int key, DateTime value)
+    {
+        if (this is IStructuralObject structuralObject &&
+            structuralObject.TryGetJournalWriter(out var root, out var writer, true))
+        {
+            writer.WriteKeyRecord();
+            writer.Write(key);
+            writer.WriteValueRecord();
+            writer.Write(value);
+            root.AddJournalAndDispose(ref writer);
         }
     }
 
@@ -329,7 +297,7 @@ public abstract partial class Machine
     /// <summary>
     /// Gets an instance of <see cref="Control.MachineControl"/>.
     /// </summary>
-    public virtual MachineControl? MachineControl => default!;
+    public virtual MachineControl? MachineControl => this.__machineControl__ as MachineControl;
 
     public virtual MachineHandle HandleInstance => default!;
 
@@ -355,7 +323,7 @@ public abstract partial class Machine
     protected readonly SemaphoreLock Semaphore = new();
 
     /// <summary>
-    /// Gets the default interval between timer runs. Zero disables periodic execution; this value is not serialized.
+    /// Gets the default interval between timer runs. Zero or a negative value disables periodic execution; this value is not serialized.
     /// </summary>
     [IgnoreMember]
     protected TimeSpan DefaultInterval { get; init; }
@@ -383,67 +351,82 @@ public abstract partial class Machine
 
     #endregion
 
-    internal void Process(DateTime now, TimeSpan elapsed)
+    /// <summary>
+    /// Advances the timers without running user code or waiting for the machine semaphore, since the control is locked during a timer pass.
+    /// </summary>
+    /// <param name="now">Current time.</param>
+    /// <param name="elapsed">The time since the previous timer pass.</param>
+    /// <returns><see langword="true"/> if the machine has expired or is due to run.</returns>
+    internal bool AdvanceTimers(DateTime now, TimeSpan elapsed)
     {
-        DecreaseRemaining(ref this.__lifespan__, elapsed.Ticks);
-        if (this.__operationalState__ == 0)
-        {// Stand-by
-            DecreaseRemaining(ref this.__timeUntilRun__, elapsed.Ticks);
+        if (this.AdvanceLifespan(now, elapsed))
+        {
+            return true;
         }
 
-        if (this.__lifespan__ <= 0 || this.__terminationTime__ <= now)
-        {// Terminate
-            this.TryTerminate();
+        if (this.__operationalState__ != 0)
+        {
+            return false;
         }
-        else if (this.__operationalState__ == 0 &&
-            (this.__timeUntilRun__ <= 0 || (this.__nextRunTime__ != default && this.__nextRunTime__ <= now)))
+
+        // Stand-by
+        DecreaseRemaining(ref this.__timeUntilRun__, elapsed.Ticks);
+        return this.IsDue(now);
+    }
+
+    /// <summary>
+    /// Advances only the lifespan; see <see cref="AdvanceTimers"/>.
+    /// </summary>
+    /// <param name="now">Current time.</param>
+    /// <param name="elapsed">The time since the previous timer pass.</param>
+    /// <returns><see langword="true"/> if the machine has expired.</returns>
+    internal bool AdvanceLifespan(DateTime now, TimeSpan elapsed)
+    {
+        DecreaseRemaining(ref this.__lifespan__, elapsed.Ticks);
+        return this.IsExpired(now);
+    }
+
+    /// <summary>
+    /// Terminates this machine if it has expired, or queues a run if it is due.
+    /// </summary>
+    /// <param name="now">Current time.</param>
+    internal void Process(DateTime now)
+    {
+        if (this.IsExpired(now))
+        {// Terminate
+            this.TryTerminate(now);
+        }
+        else if (this.__operationalState__ == 0 && this.IsDue(now))
         {// Screening
             this.RunAndForget(now);
         }
     }
 
-    internal Task ProcessImmediately(DateTime now)
-    {
-        Volatile.Write(ref this.__timeUntilRun__, 0);
-        if (this.__lifespan__ <= 0 || this.__terminationTime__ <= now)
-        {// Terminate
-            this.HandleInstance.Terminate();
-        }
-        else if (this.__operationalState__ == 0)
-        {// Screening
-            return this.RunReservedAsync(now);
-        }
+    private bool IsExpired(DateTime now)
+        => Volatile.Read(ref this.__lifespan__) <= 0 || this.__terminationTime__ <= now;
 
-        Volatile.Write(ref this.runQueued, 0);
-        return Task.CompletedTask;
-    }
+    private bool IsDue(DateTime now)
+        => Volatile.Read(ref this.__timeUntilRun__) <= 0 || this.IsScheduled(now);
 
-    internal bool TryReserveRun()
-        => Interlocked.CompareExchange(ref this.runQueued, 1, 0) == 0;
-
-    internal void ProcessLifespan(DateTime now, TimeSpan elapsed)
-    {
-        DecreaseRemaining(ref this.__lifespan__, elapsed.Ticks);
-        if (this.__lifespan__ <= 0 || this.__terminationTime__ <= now)
-        {// Terminate
-            this.TryTerminate();
-        }
-    }
+    private bool IsScheduled(DateTime now)
+        => this.__nextRunTime__ != default && this.__nextRunTime__ <= now;
 
     /// <summary>
     /// Terminates and removes this machine from the shared timer loop without waiting for its semaphore.<br/>
     /// A busy machine keeps its expired lifespan or termination time and is retried on the next pass, so it cannot stall other machines.
     /// </summary>
-    private void TryTerminate()
+    /// <param name="now">Current time.</param>
+    internal void TryTerminate(DateTime now)
     {
         if (!this.Semaphore.TryEnter())
         {
             return;
         }
 
-        var terminate = !this.IsTerminated;
+        var terminate = false;
         try
-        {
+        {// The deadline may have been extended before the semaphore was acquired.
+            terminate = !this.IsTerminated && this.IsExpired(now);
             if (terminate)
             {
                 this.Terminate();
@@ -460,28 +443,43 @@ public abstract partial class Machine
         }
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal Task RunAndForget(DateTime now)
-    {
-        if (!this.TryReserveRun())
-        {
-            return Task.CompletedTask;
-        }
+    internal bool TryReserveRun()
+        => Interlocked.CompareExchange(ref this.runQueued, 1, 0) == 0;
 
-        return this.QueueRun(now);
+    /// <summary>
+    /// Notifies the control that this machine is no longer paused or running.
+    /// </summary>
+    private void NotifyAvailable()
+        => (this.__machineControl__ as MachineControl)?.OnMachineAvailable();
+
+    private void RunAndForget(DateTime now)
+    {
+        if (this.TryReserveRun())
+        {
+            ThreadPool.QueueUserWorkItem(static x => _ = x.Machine.RunReservedAsync(x.Now, false).AsTask(), (Machine: this, Now: now), preferLocal: true);
+        }
     }
 
-    private Task QueueRun(DateTime now)
-        => Task.Run(() => this.RunReservedAsync(now));
-
-    private async Task RunReservedAsync(DateTime now)
+    /// <summary>
+    /// Runs this machine after <see cref="TryReserveRun"/> succeeded, and releases the reservation.
+    /// </summary>
+    /// <param name="now">Current time.</param>
+    /// <param name="immediately">Whether to run regardless of the timers.</param>
+    /// <returns>A task that completes after dispatch and any resulting termination. The pooled task must be consumed exactly once.</returns>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    internal async ValueTask RunReservedAsync(DateTime now, bool immediately)
     {
         await this.Semaphore.EnterAsync().ConfigureAwait(false);
+        var terminate = false;
         try
         {
-            if (await this.TryRun(now).ConfigureAwait(false) == StateResult.Terminate)
+            if (!this.IsTerminated)
             {
-                this.Terminate();
+                terminate = this.IsExpired(now) || await this.TryRun(now, immediately).ConfigureAwait(false) == StateResult.Terminate;
+                if (terminate)
+                {
+                    this.Terminate();
+                }
             }
         }
         finally
@@ -490,7 +488,7 @@ public abstract partial class Machine
 
             try
             {
-                if (this.IsTerminated)
+                if (terminate)
                 {
                     this.RemoveFromControl();
                 }
@@ -502,29 +500,21 @@ public abstract partial class Machine
         }
     }
 
-    private Task<StateResult> TryRun(DateTime now)
+    private ValueTask<StateResult> TryRun(DateTime now, bool immediately)
     {// Locked
         if (this.__operationalState__ != 0)
         {
-            return ContinueTask;
+            return new(StateResult.Continue);
         }
 
         var runFlag = false;
-        if (this.__timeUntilRun__ <= 0)
+        if (immediately || this.__timeUntilRun__ <= 0)
         {// Timeout
-            if (this.DefaultInterval <= TimeSpan.Zero)
-            {
-                this.TimeUntilRun = TimeSpan.MaxValue;
-            }
-            else
-            {
-                this.TimeUntilRun = this.DefaultInterval;
-            }
-
+            this.TimeUntilRun = this.DefaultInterval > TimeSpan.Zero ? this.DefaultInterval : TimeSpan.MaxValue;
             runFlag = true;
         }
 
-        if (this.__nextRunTime__ != default && this.__nextRunTime__ <= now)
+        if (this.IsScheduled(now))
         {
             this.NextRunTime = default;
             runFlag = true;
@@ -532,7 +522,7 @@ public abstract partial class Machine
 
         if (!runFlag)
         {
-            return ContinueTask;
+            return new(StateResult.Continue);
         }
 
         return this.RunMachine(RunType.Timer, now);
@@ -543,8 +533,9 @@ public abstract partial class Machine
     /// </summary>
     /// <param name="runType">A trigger of the machine running.</param>
     /// <param name="now">Current time.</param>
-    /// <returns>The state-method result.</returns>
-    private async Task<StateResult> RunMachine(RunType runType, DateTime now)
+    /// <returns>The state-method result. The pooled task must be consumed exactly once.</returns>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+    private async ValueTask<StateResult> RunMachine(RunType runType, DateTime now)
     {// Called: Machine.DistributeCommand(), BigMachine.MainLoop()
         if ((this.__operationalState__ & (OperationalFlags.Running | OperationalFlags.Paused | OperationalFlags.Terminated)) != 0)
         {// Machine cannot run
@@ -552,44 +543,35 @@ public abstract partial class Machine
         }
 
         this.__operationalState__ |= OperationalFlags.Running;
-RerunLoop:
+
         StateResult result;
-        this.__requestRerun__ = false;
+        do
+        {
+            this.__requestRerun__ = false;
 
-        try
-        {
-            result = await this.__InternalRun__(new(runType)).ConfigureAwait(false);
+            try
+            {
+                result = await this.__InternalRun__(new(runType)).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                result = StateResult.Terminate;
+                ((IBigMachine)this.BigMachine).ReportException(new(this, ex));
+            }
         }
-        catch (Exception ex)
-        {
-            result = StateResult.Terminate;
-            ((IBigMachine)this.BigMachine).ReportException(new(this, ex));
-        }
-
-        if (result == StateResult.Terminate)
-        {
-            this.LastRunTime = now;
-            this.__operationalState__ &= ~OperationalFlags.Running;
-            return result;
-        }
-        else if (this.__requestRerun__)
-        {
-            goto RerunLoop;
-        }
+        while (result != StateResult.Terminate && this.__requestRerun__);
 
         this.LastRunTime = now;
         this.__operationalState__ &= ~OperationalFlags.Running;
         return result;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <summary>
+    /// Removes this machine from its control and disposes it. Only the caller of <see cref="Terminate"/> calls this method, after releasing the semaphore.
+    /// </summary>
+    /// <returns>Whether the machine was removed from its control.</returns>
     private bool RemoveFromControl()
     {
-        if (Interlocked.Exchange(ref this.removed, 1) != 0)
-        {
-            return false;
-        }
-
         var result = (this.__machineControl__ as MachineControl)?.RemoveMachine(this) == true;
 
         if (this is IDisposable disposable)

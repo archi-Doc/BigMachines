@@ -46,7 +46,7 @@ public class BigMachinesBody : VisceralBody<BigMachinesObject>
     public static readonly bool EnableRecursiveDetection = false;
 
     public static readonly DiagnosticDescriptor Error_NotPartial = new DiagnosticDescriptor(
-        id: "BMG001", title: "Not a partial class", messageFormat: "The target class '{0} must be a partial class",
+        id: "BMG001", title: "Not a partial class", messageFormat: "The target class '{0}' must be a partial class",
         category: "BigMachinesGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor Error_NotPartialParent = new DiagnosticDescriptor(
@@ -102,7 +102,7 @@ public class BigMachinesBody : VisceralBody<BigMachinesObject>
         category: "BigMachinesGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor Warning_MachineWithoutIdentifier = new DiagnosticDescriptor(
-        id: "BMG015", title: "Machine control", messageFormat: "'Since the target machine does not have an identifier, MachineControl will be changed to SingleMachineControl",
+        id: "BMG015", title: "Machine control", messageFormat: "Since the target machine does not have an identifier, MachineControl will be changed to SingleMachineControl",
         category: "BigMachinesGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor Error_DuplicateMachineControl = new DiagnosticDescriptor(
@@ -122,11 +122,11 @@ public class BigMachinesBody : VisceralBody<BigMachinesObject>
         category: "BigMachinesGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor Error_ExplicitDefaultConstructor = new DiagnosticDescriptor(
-        id: "BMG020", title: "Excpliti default constructor", messageFormat: "Default constructor cannot be explicitly defined, since it's created by the source generator",
+        id: "BMG020", title: "Explicit default constructor", messageFormat: "Default constructor cannot be explicitly defined, since it's created by the source generator",
         category: "BigMachinesGenerator", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor Warning_InternalMachine = new DiagnosticDescriptor(
-        id: "BMG021", title: "Excpliti default constructor", messageFormat: "Default constructor cannot be explicitly defined, since it's created by the source generator",
+        id: "BMG021", title: "Explicit default constructor", messageFormat: "Default constructor cannot be explicitly defined, since it's created by the source generator",
         category: "BigMachinesGenerator", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
     public BigMachinesBody(GeneratorExecutionContext context)

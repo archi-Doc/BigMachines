@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using Tinyhand;
 using Tinyhand.IO;
@@ -107,14 +106,6 @@ public sealed partial class ManualMachineControl : MachineControl // , ITinyhand
             }
 
             return result;
-        }
-    }
-
-    internal override Machine[] GetMachines()
-    {
-        using (this.lockObject.EnterScope())
-        {
-            return this.typeToMachine.Values.ToArray();
         }
     }
 

@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <IsAotCompatible>true</IsAotCompatible>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
@@ -27,11 +27,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Arc.Collections" Version="2.2.0" />
-    <PackageReference Include="Arc.Threading" Version="0.56.0" />
-    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="11.0.1" />
-    <PackageReference Include="Tinyhand" Version="0.148.1" />
-    <PackageReference Include="ValueLink" Version="0.122.1" />
+    <PackageReference Include="Arc.Collections" Version="2.6.0" />
+    <PackageReference Include="Arc.Threading" Version="0.59.0" />
+    <PackageReference Include="Tinyhand" Version="0.150.0" />
+    <PackageReference Include="ValueLink" Version="0.124.0" />
     <PackageReference Include="StyleCop.Analyzers" Version="1.4.47-beta">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
