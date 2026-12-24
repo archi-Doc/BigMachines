@@ -63,17 +63,7 @@ public partial class BigMachineBase
                     break;
                 }
 
-                while (bigMachine.exceptionQueue.TryDequeue(out var exception))
-                {
-                    try
-                    {
-                        Volatile.Read(ref bigMachine.exceptionHandler)(exception);
-                    }
-                    catch (Exception handlerException)
-                    {// A failing handler must not stop the timer.
-                        DefaultExceptionHandler(new(exception.Machine, handlerException));
-                    }
-                }
+                bigMachine.HandleExceptions();
 
                 var utcNow = DateTime.UtcNow;
                 if (bigMachine.lastRun == default)

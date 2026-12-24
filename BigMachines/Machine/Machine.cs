@@ -574,7 +574,7 @@ public abstract partial class Machine
     {
         if (this.TryReserveRun())
         {
-            ThreadPool.QueueUserWorkItem(static x => _ = x.Machine.RunReservedAsync(x.Now, false).AsTask(), (Machine: this, Now: now), preferLocal: true);
+            ThreadPool.QueueUserWorkItem(static x => _ = x.Machine.RunReservedAsync(x.Now, false, x.Machine.CancellationToken).AsTask(), (Machine: this, Now: now), preferLocal: true);
         }
     }
 
@@ -583,15 +583,16 @@ public abstract partial class Machine
     /// </summary>
     /// <param name="now">Current time.</param>
     /// <param name="immediately">Whether to run regardless of the timers.</param>
+    /// <param name="cancellationToken">The token of the timer or the dedicated worker that runs this machine. A run that has not started yet is dropped if it is canceled, and the machine remains due.</param>
     /// <returns>A task that completes after dispatch and any resulting termination. The pooled task must be consumed exactly once.</returns>
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-    internal async ValueTask RunReservedAsync(DateTime now, bool immediately)
+    internal async ValueTask RunReservedAsync(DateTime now, bool immediately, CancellationToken cancellationToken)
     {
         await this.Semaphore.EnterAsync().ConfigureAwait(false);
         var terminate = false;
         try
         {
-            if (!this.IsTerminated)
+            if (!this.IsTerminated && !cancellationToken.IsCancellationRequested)
             {
                 terminate = this.IsExpired(now) || await this.TryRun(now, immediately).ConfigureAwait(false) == StateResult.Terminate;
                 if (terminate)
@@ -690,26 +691,35 @@ public abstract partial class Machine
     /// <returns>Whether the machine was removed from its control.</returns>
     private bool RemoveFromControl()
     {
-        var result = (this.__machineControl__ as MachineControl)?.RemoveMachine(this) == true;
-
-        if (this is IDisposable disposable)
+        var control = this.__machineControl__ as MachineControl;
+        try
         {
-            try
-            {
-                disposable.Dispose();
-            }
-            catch (Exception exception)
-            {
-                ((IBigMachine)this.BigMachine).ReportException(new(this, exception));
-            }
-        }
+            var result = control?.RemoveMachine(this) == true;
 
-        return result;
+            if (this is IDisposable disposable)
+            {
+                try
+                {
+                    disposable.Dispose();
+                }
+                catch (Exception exception)
+                {
+                    ((IBigMachine)this.BigMachine).ReportException(new(this, exception));
+                }
+            }
+
+            return result;
+        }
+        finally
+        {
+            control?.BigMachine?.EndTermination();
+        }
     }
 
     // Called with the machine semaphore held; callbacks cannot prevent removal.
     private void Terminate()
     {
+        (this.__machineControl__ as MachineControl)?.BigMachine?.BeginTermination(); // RemoveFromControl() ends it.
         this.__operationalState__ |= OperationalFlags.Terminated;
         try
         {
