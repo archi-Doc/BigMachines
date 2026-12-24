@@ -89,7 +89,7 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
     /// </summary>
     /// <returns>The machine handle of type <typeparamref name="THandle"/>.</returns>
     public THandle GetOrCreate()
-        => (THandle)this.GetOrCreateMachine().HandleInstance;
+        => this.GetOrCreate(null);
 
     /// <summary>
     /// Terminates any existing machine and creates a new machine with the specified creation parameters.
@@ -104,7 +104,7 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
     /// </summary>
     /// <returns>The machine handle of type <typeparamref name="THandle"/> for the newly created machine.</returns>
     public THandle CreateOrReplace()
-        => (THandle)this.CreateOrReplaceMachine().HandleInstance;
+        => this.CreateOrReplace(null);
 
     public override bool ContainsActiveMachine()
     {
@@ -128,18 +128,6 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
         }
     }
 
-    internal override Machine[] GetMachines()
-    {
-        if (Volatile.Read(ref this.machine) is { } obj)
-        {
-            return new Machine[] { obj, };
-        }
-        else
-        {
-            return Array.Empty<Machine>();
-        }
-    }
-
     internal override bool RemoveMachine(Machine machine)
     {
         using (this.lockObject.EnterScope())
@@ -148,6 +136,11 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
             {
                 this.WriteJournal(null);
                 Volatile.Write(ref this.machine, null);
+                if (machine is IStructuralObject child)
+                {// Changes made through a remaining handle must not be recorded; replaying them would recreate the machine.
+                    child.SetupStructure(null);
+                }
+
                 return true;
             }
             else
@@ -167,23 +160,25 @@ public partial class SingleMachineControl<TMachine, THandle> : MachineControl, I
 
     private TMachine GetOrCreateMachine(object? createParameter)
     {
+        if (Volatile.Read(ref this.machine) is { } existing)
+        {// Fast path
+            return existing;
+        }
+
         using (this.lockObject.EnterScope())
         {
-            var machine = this.machine;
-            if (machine is null)
-            {
-                machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
-                machine.PrepareCreateStart(this, createParameter);
-                this.WriteJournal(machine);
-                this.Publish(machine);
-            }
-
-            return machine;
+            return this.machine ?? this.CreateMachine(createParameter);
         }
     }
 
-    private TMachine GetOrCreateMachine()
-        => this.GetOrCreateMachine(null);
+    private TMachine CreateMachine(object? createParameter)
+    {// Locked
+        var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
+        machine.PrepareCreateStart(this, createParameter);
+        this.WriteJournal(machine);
+        this.Publish(machine);
+        return machine;
+    }
 
     private TMachine CreateOrReplaceMachine(object? createParameter)
     {
@@ -203,16 +198,9 @@ Loop:
                 goto Loop;
             }
 
-            var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
-            machine.PrepareCreateStart(this, createParameter);
-            this.WriteJournal(machine);
-            this.Publish(machine);
-            return machine;
+            return this.CreateMachine(createParameter);
         }
     }
-
-    private TMachine CreateOrReplaceMachine()
-        => this.CreateOrReplaceMachine(null);
 
     static void ITinyhandSerializable<SingleMachineControl<TMachine, THandle>>.Serialize(ref TinyhandWriter writer, scoped ref SingleMachineControl<TMachine, THandle>? value, TinyhandSerializerOptions options)
     {

@@ -26,7 +26,7 @@ public abstract partial class Machine<TIdentifier> : Machine
     /// <summary>
     /// Gets the identified control, or <see langword="null"/> when attached to an incompatible control such as the manual control.
     /// </summary>
-    public override MultiMachineControl<TIdentifier>? MachineControl { get; } = default!;
+    public override MultiMachineControl<TIdentifier>? MachineControl => this.__machineControl__ as MultiMachineControl<TIdentifier>;
 
     /// <summary>
     /// Gets the identifier.

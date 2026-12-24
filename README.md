@@ -24,9 +24,9 @@ BigMachines is a source-generated state-machine library for .NET. It provides ty
 
 ## Requirements
 
-- .NET 10 or later
+- .NET 11 or later
 - C# 14 or later
-- Visual Studio 2026 or another build environment that supports the required .NET SDK and source generators
+- The .NET 11 SDK, or Visual Studio 2026 version 18.12 or later; the source generator needs a Roslyn 5.12 or later compiler
 
 ## Installation
 
@@ -157,7 +157,7 @@ All controls provide `GetHandles()`, and identified controls also provide `GetId
 
 With the default `WorkerCount = 0`, a sequential control runs only its first queued machine through the root's timer; a paused first machine holds up later machines. Lifespan expiration still applies to the whole queue.
 
-Dedicated sequential workers (`WorkerCount > 0`) reserve different eligible machines before dispatch and skip paused machines. With `WorkerCount = 1`, only one worker dispatch runs at a time; with more workers, completion order is not guaranteed. Dedicated workers process available machines immediately, independently of their timer delay. A continuing machine can run repeatedly, so asynchronous work should yield rather than busy-loop. Manual `RunAsync()` calls are outside this worker limit. Restored queues start processing when the root starts.
+Dedicated sequential workers (`WorkerCount > 0`) reserve different eligible machines before dispatch and skip paused machines. With `WorkerCount = 1`, only one worker dispatch runs at a time; with more workers, completion order is not guaranteed. Dedicated workers process available machines immediately, independently of their timer delay. A continuing machine can run repeatedly, so asynchronous work should yield rather than busy-loop. Manual `RunAsync()` calls are outside this worker limit; the workers can process the machine again as soon as such a call ends. Restored queues start processing when the root starts.
 
 Machines marked with `MachineObject(ExcludeFromIncludeAllMachines = true)` are not added by `BigMachineObject(IncludeAllMachines = true)`. They can be managed through `ManualControl` or added explicitly when appropriate.
 
@@ -165,7 +165,7 @@ Machines marked with `MachineObject(ExcludeFromIncludeAllMachines = true)` are n
 
 A machine can run manually, on a timer, or through a sequential control.
 
-- `DefaultInterval` sets the periodic interval in the constructor. `TimeSpan.Zero` disables interval execution.
+- `DefaultInterval` sets the periodic interval in the constructor. `TimeSpan.Zero` or a negative value disables interval execution.
 - `SetTimeUntilRun` changes the remaining delay.
 - `SetNextRunTime` schedules an absolute UTC execution time.
 - `Lifespan` terminates a machine after the remaining duration reaches zero.
@@ -173,7 +173,7 @@ A machine can run manually, on a timer, or through a sequential control.
 
 `TimeSpan.MaxValue` disables the relative timer or lifespan. A non-positive delay runs on the next timer pass; a non-positive lifespan terminates on the next pass. A one-shot timer with no periodic interval becomes disabled after firing. Pausing stops state dispatch, but commands and lifespan expiration remain enabled.
 
-The root polls every 500 ms by default. Adjust `((IBigMachine)machines).Core.TimeIntervalInMilliseconds` before starting the root when finer timer resolution is needed. A positive `DefaultInterval` makes a new machine eligible on the first timer pass; it does not delay the first run by a full interval.
+The root polls every 500 ms by default. Adjust `((IBigMachine)machines).Core.TimeIntervalInMilliseconds` before starting the root when finer timer resolution is needed. `Timeout.Infinite` turns the timer off, including the processing of queued exceptions; other negative values are rejected. A positive `DefaultInterval` makes a new machine eligible on the first timer pass; it does not delay the first run by a full interval.
 
 Use the generated handle for runtime control:
 
@@ -212,7 +212,7 @@ protected StateResult Initial(StateParameter parameter)
 }
 ```
 
-A method named `<StateName>CanExit` can reject leaving a state, and `<StateName>CanEnter` can reject entering one. Both are parameterless methods returning `bool`. `ChangeState` returns `ChangeStateResult` so callers can detect a rejected transition. From a state handler, `rerun: true` dispatches the new state after the current handler returns `Continue`, while retaining the semaphore. Changing to the current state does not request another run.
+A method named `<StateName>CanExit` can reject leaving a state, and `<StateName>CanEnter` can reject entering one. Both are parameterless methods returning `bool`. The exit check comes first, and the entry check is skipped when it rejects the change. `ChangeState` returns `ChangeStateResult` so callers can detect a rejected transition. From a state handler, `rerun: true` dispatches the new state after the current handler returns `Continue`, while retaining the semaphore. Changing to the current state does not request another run.
 
 Mark command handlers with `CommandMethodAttribute`. Handlers return `CommandStatus`, `CommandResult<T>`, or a `Task` of either result type. The generator exposes them as asynchronous methods on `machine.Command` and converts thrown exceptions into `CommandStatus.Failure`.
 
@@ -353,7 +353,7 @@ await machines.ExecutionGroup.WaitForTerminationAsync();
 await crystalControl.StoreAndRip();
 ```
 
-The `Advanced` sample demonstrates the complete shutdown flow. It currently references CrystalData 0.50.0; the library references Tinyhand 0.148.1. Use compatible versions together.
+The `Advanced` sample demonstrates the complete shutdown flow. It currently references CrystalData 0.51.0; the library references Tinyhand 0.150.0. Use compatible versions together.
 
 ## Dependency injection
 
@@ -399,7 +399,7 @@ Exceptions thrown by generated state or command dispatch are wrapped in `Machine
 
 Command callers receive `CommandStatus.Failure` when a command handler throws. A command sent to a terminated machine returns `CommandStatus.Terminated`.
 
-A state-handler exception terminates that machine. Exceptions from `OnCreate` or `OnStart` propagate to the creation or deserialization caller. Keep custom exception handlers from throwing, since they run on the background processing task.
+A state-handler exception terminates that machine. Exceptions from `OnCreate` or `OnStart` propagate to the creation or deserialization caller. Custom exception handlers run on the background processing task; if a handler throws, its exception is written to the console and processing continues.
 
 ## Generic, external, and excluded machines
 
@@ -437,7 +437,7 @@ dotnet build BigMachines.slnx --property:EmitCompilerGeneratedFiles=true --prope
 
 ## Building and testing
 
-The repository selects Microsoft.Testing.Platform in `global.json`. Use the .NET 10 solution syntax:
+The .NET 11 SDK is required. The repository selects Microsoft.Testing.Platform in `global.json`, so `dotnet test` takes `--solution` or `--project`:
 
 ```shell
 dotnet build BigMachines.slnx --configuration Release
@@ -446,6 +446,6 @@ dotnet test --solution BigMachines.slnx --configuration Release --coverage --cov
 dotnet publish NativeAotTest/NativeAotTest.csproj --configuration Release --runtime win-x64
 ```
 
-Run the published NativeAOT executable to verify serialization and registration at runtime. CI performs the corresponding `linux-x64` publish and execution. Regression tests cover snapshot and journal restoration, non-persistent controls, lifecycle cleanup, scheduling boundaries, concurrent creation, dedicated-worker limits, and generated helper name collisions.
+Run the published NativeAOT executable to verify serialization and registration at runtime. CI performs the corresponding `linux-x64` publish and execution. Regression tests cover snapshot and journal restoration, non-persistent controls, lifecycle cleanup, scheduling boundaries, concurrent creation and termination, dedicated-worker limits, generator diagnostics, and generated helper name collisions.
 
 `QuickStart` contains a minimal runnable example. `Advanced` covers persistence, dependency injection, generic and external machines, and scheduling. `BigMachines.Tests` exercises runtime behavior; `BigMachinesGenerator.Tests` checks the source generator directly. `Benchmark` contains BenchmarkDotNet experiments with allocation reporting; run selected benchmarks in Release mode before drawing performance conclusions.

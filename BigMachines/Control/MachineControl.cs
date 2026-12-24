@@ -68,12 +68,6 @@ public abstract class MachineControl : IStructuralObject
     public abstract bool ContainsActiveMachine();
 
     /// <summary>
-    /// Retrieves all machines currently managed by this control.
-    /// </summary>
-    /// <returns>An array of <see cref="Machine"/> instances managed by this control.</returns>
-    internal abstract Machine[] GetMachines();
-
-    /// <summary>
     /// Removes the specified machine from this control.
     /// </summary>
     /// <param name="machine">The <see cref="Machine"/> instance to remove.</param>
@@ -86,7 +80,10 @@ public abstract class MachineControl : IStructuralObject
     /// <param name="runner">The <see cref="MachineRunner"/> instance used to execute machine processing.</param>
     internal abstract void Process(MachineRunner runner);
 
-    internal virtual void OnMachineResumed()
+    /// <summary>
+    /// Called when a paused or manually run machine becomes available for processing again.
+    /// </summary>
+    internal virtual void OnMachineAvailable()
     {
     }
 

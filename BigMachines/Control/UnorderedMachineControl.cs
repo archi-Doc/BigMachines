@@ -86,6 +86,12 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
             }
         }
 
+        public static TIdentifier? ReadIdentifier(ref TinyhandReader reader)
+        {// Item: [Identifier, Machine]
+            reader.ReadArrayHeader();
+            return TinyhandSerializer.Deserialize<TIdentifier>(ref reader);
+        }
+
         public bool ReadMachineRecord(ref TinyhandReader reader)
         {
             return reader.TryReadJournalRecord(out var record) &&
@@ -166,21 +172,6 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
         }
     }
 
-    internal override TMachine[] GetMachines()
-    {
-        using (this.items.LockObject.EnterScope())
-        {
-            var result = this.items.Count == 0 ? Array.Empty<TMachine>() : new TMachine[this.items.Count];
-            var index = 0;
-            foreach (var item in this.items.IdentifierChain)
-            {
-                result[index++] = item.Machine;
-            }
-
-            return result;
-        }
-    }
-
     internal override bool RemoveMachine(Machine machine)
     {
         if (machine is not Machine<TIdentifier> m)
@@ -254,16 +245,8 @@ public sealed partial class UnorderedMachineControl<TIdentifier, TMachine, THand
             {
                 return (THandle)item.Machine.HandleInstance;
             }
-            else
-            {
-                var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
-                machine.Identifier = identifier;
-                machine.PrepareCreateStart(this, createParameter);
-                item = new(identifier, machine);
-                item.Goshujin = this.items;
-                item.RestoreStructure();
-                return (THandle)item.Machine.HandleInstance;
-            }
+
+            return this.CreateMachine(identifier, createParameter);
         }
     }
 
@@ -299,13 +282,7 @@ Loop:
                 goto Loop;
             }
 
-            var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
-            machine.Identifier = identifier;
-            machine.PrepareCreateStart(this, createParameter);
-            item = new(identifier, machine);
-            item.Goshujin = this.items;
-            item.RestoreStructure();
-            return (THandle)item.Machine.HandleInstance;
+            return this.CreateMachine(identifier, createParameter);
         }
     }
 
@@ -316,6 +293,17 @@ Loop:
     /// <returns>The machine handle for the newly created machine.</returns>
     public THandle CreateOrReplace(TIdentifier identifier)
         => this.CreateOrReplace(identifier, null);
+
+    private THandle CreateMachine(TIdentifier identifier, object? createParameter)
+    {// Locked
+        var machine = MachineRegistry.CreateMachine<TMachine>(this.MachineInformation);
+        machine.Identifier = identifier;
+        machine.PrepareCreateStart(this, createParameter);
+        Item item = new(identifier, machine);
+        item.Goshujin = this.items;
+        item.RestoreStructure();
+        return (THandle)machine.HandleInstance;
+    }
 
     #endregion
 
@@ -387,13 +375,15 @@ Loop:
                 return false;
             }
 
-            foreach (var item in this.items.IdentifierChain)
-            {
-                if (!item.Machine.IsPreparedFor(this))
+            if (record == JournalRecordType.AddItem)
+            {// Only the added item needs to be started and attached.
+                var identifier = Item.ReadIdentifier(ref fork);
+                if (identifier is null || !this.items.IdentifierChain.TryGetValue(identifier, out var item))
                 {
-                    item.Machine.PrepareStart(this);
+                    return false;
                 }
 
+                item.Machine.PrepareStart(this);
                 item.RestoreStructure();
             }
         }

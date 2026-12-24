@@ -23,9 +23,11 @@ public class StateTransitionTests
             Assert.True(handle.TryGetState(out var initial));
             Assert.Equal(GuardedTransitionMachine.State.Initial, initial);
             Assert.Equal(ChangeStateResult.UnableToExit, handle.ChangeState(GuardedTransitionMachine.State.Ready));
+            Assert.Equal(0, trace.EnterChecks); // A rejected exit does not evaluate the entry guard.
 
             trace.AllowExit = true;
             Assert.Equal(ChangeStateResult.UnableToEnter, handle.ChangeState(GuardedTransitionMachine.State.Ready));
+            Assert.Equal(1, trace.EnterChecks);
             Assert.True(handle.TryGetState(out var unchanged));
             Assert.Equal(initial, unchanged);
 
@@ -269,6 +271,7 @@ public sealed class TransitionTrace
     public bool RepeatCurrentState;
     public bool TerminateAfterChange;
     public int InitialRuns;
+    public int EnterChecks;
     public ChangeStateResult TransitionResult;
     public List<string> Events { get; } = new();
     public TaskCompletionSource Terminated { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -308,7 +311,11 @@ public partial class GuardedTransitionMachine : Machine<int>
 
     protected bool InitialCanExit() => this.trace.AllowExit;
 
-    protected bool ReadyCanEnter() => this.trace.AllowEnter;
+    protected bool ReadyCanEnter()
+    {
+        this.trace.EnterChecks++;
+        return this.trace.AllowEnter;
+    }
 
     [StateMethod(1)]
     protected StateResult Ready(StateParameter parameter)
